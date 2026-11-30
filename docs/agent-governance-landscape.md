@@ -5,7 +5,7 @@ largest institutional backing to smallest independent project, with an explicit
 separation between what ships today and what is still a proposal.
 
 Maintained by [AgentAction](https://agentaction.dev). We are listed here too, in the
-independent tier where we belong. Selected catalog and standards entries were
+independent tier where we belong. The AAuth entry was reviewed **November 30, 2026**. Selected catalog and standards entries were
 reviewed **November 13, 2026**. The Entra row, Okta gateway entry and AgentCore harness entry were reviewed **November 20, 2026**. Other capability-map rows and NVIDIA entries were reviewed
 **September 29, 2026**. Other catalog entries and figures retain their **August 2026
 baseline** and were not all reverified.
@@ -363,6 +363,7 @@ most-cited ones in this space are written by parties selling an implementation.
 | [Transaction Tokens](https://datatracker.ietf.org/doc/draft-ietf-oauth-transaction-tokens/11/) | IETF | **WG draft 11** | Carries identity and authorization context for a transaction within one trust domain. |
 | **COSE Receipts** | IETF | **WG draft** | Merkle inclusion proofs. Proves "this was logged," not "this was authorized" |
 | **WIMSE** workload identity | IETF | **WG drafts, no RFC yet** | Architecture stabilizing; nothing normative shipped |
+| [Agent Auth (AAuth)](https://openid.net/announcing-the-agent-auth-aauth-working-group/) | OpenID Foundation | **Charter approved** | Reviewed November 30, 2026. Working group announced November 24 for agent identity, delegation and supervision across trust domains. Charter approval is not a final protocol or certification. |
 | [NIST agent IAM design tenets](https://www.nist.gov/blogs/cybersecurity-insights/design-tenets-agent-identity-management-systems) | NIST | **Proposed guidance** | Ten initial design principles for risk-based agent identity and authorization. |
 | [AI Identity Management System (AIMS)](https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/01/) | IETF | **WG draft 01** | Guidance on combining workload identity, OAuth and shared security signals for agents. |
 | [Mission-Bound Authorization for OAuth 2.0](https://datatracker.ietf.org/doc/draft-mcguinness-oauth-mission/02/) | IETF | **Individual draft 02** | Proposes tying an approved task and its limits to later token issuance. |
