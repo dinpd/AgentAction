@@ -682,7 +682,7 @@ test("server-renders the governance landscape survey", async () => {
   assert.equal(article?.headline, "The AI Agent Governance Landscape");
   assert.equal(article?.image, "https://agentaction.dev/og.png");
   assert.equal(article?.datePublished, "2026-08-26");
-  assert.equal(article?.dateModified, "2026-11-20");
+  assert.equal(article?.dateModified, "2026-11-30");
   assert.equal(article?.publisher?.["@id"], "https://agentaction.dev/#organization");
 });
 
@@ -759,7 +759,7 @@ test("publishes canonical sitemap and robots discovery endpoints", async () => {
   const sitemap = await sitemapResponse.text();
   assert.match(sitemap, /<loc>https:\/\/agentaction\.dev\/<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/agentaction\.dev\/gateway<\/loc>/);
-  assert.match(sitemap, /<loc>https:\/\/agentaction\.dev\/landscape<\/loc>\s*<lastmod>2026-11-20/);
+  assert.match(sitemap, /<loc>https:\/\/agentaction\.dev\/landscape<\/loc>\s*<lastmod>2026-11-30/);
 
   assert.equal(robotsResponse.status, 200);
   assert.match(robotsResponse.headers.get("content-type") ?? "", /^text\/plain\b/i);
@@ -1192,25 +1192,64 @@ test("publishes Issue 07 and keeps the digest, archives and primary sources cons
     'https://arxiv.org/abs/2611.21259v1',
   ]) assert.ok(html.includes(`href="${source}"`), `missing primary source ${source}`);
   assert.ok(html.includes('href="/blog/agentic-iam-digest-2026-11-12"'));
+
+});
+
+
+test("publishes the catch-up Issue 08 with accurate dates, scoped Landscape evidence and discovery", async () => {
+  const path = '/blog/agentic-iam-digest-2026-11-26';
+  const response = await render(path);
+  assert.equal(response.status, 200);
+  const html = (await response.text()).replaceAll('<!-- -->', '');
+  assert.match(html, /Issue 08/);
+  assert.match(html, /November 20–26, 2026/);
+  assert.match(html, /November 30, 2026/);
+  const article = structuredData(html).find((entry) => entry['@type'] === 'BlogPosting');
+  assert.equal(article.datePublished, '2026-11-30');
+  assert.equal(article.dateModified, '2026-11-30');
+  assert.equal(article.image, 'https://agentaction.dev/blog/agentic-iam-2026-11-26.jpg');
+  assert.equal(article.mainEntityOfPage, `https://agentaction.dev${path}`);
+  assert.ok(html.includes(`rel="canonical" href="https://agentaction.dev${path}"`));
+  for (const source of [
+    'https://openid.net/announcing-the-agent-auth-aauth-working-group/',
+    'https://openid.net/wg/aauth/',
+    'https://www.prnewswire.com/apac/news-releases/terminal-3-partners-with-banks-to-test-safeguards-for-agentic-finance-under-mass-pathfinai-initiative-302948091.html',
+    'https://www.fca.org.uk/firms/innovation/ai-approach/agentic-ai',
+    'https://arxiv.org/abs/2611.28454v1',
+    'https://arxiv.org/html/2611.28454v1',
+  ]) assert.ok(html.includes(`href="${source}"`), `missing primary source ${source}`);
+  assert.match(html, /controlled tests/);
+  assert.match(html, /uncertainty interval that included no effect/);
+  assert.match(html, /trusted telemetry/);
+  assert.ok(html.includes('href="/blog/agentic-iam-digest-2026-11-19"'));
+  for (const anchor of ['new', 'research', 'vector', 'watch']) assert.ok(html.includes(`id="${anchor}"`));
   const home = (await (await render('/')).text()).replaceAll('<!-- -->', '');
   const highlight = home.match(/<section id="iam-digest"[\s\S]*?<\/section>/)?.[0];
   assert.ok(highlight);
-  assert.match(highlight, /When agent access needs to change/);
-  assert.match(highlight, /November 13–19, 2026/);
+  assert.match(highlight, /What are you approving/);
+  assert.match(highlight, /November 20–26, 2026/);
   assert.ok(highlight.includes(`href="${path}"`));
-  assert.ok(highlight.includes('/blog/agentic-iam-2026-11-19.jpg'));
+  assert.ok(highlight.includes('/blog/agentic-iam-2026-11-26.jpg'));
   assert.ok(home.indexOf('</header>') < home.indexOf('id="iam-digest"'));
   assert.ok(home.indexOf('id="iam-digest"') < home.indexOf('id="hero-title"'));
   assert.equal([...home.matchAll(/id="iam-digest"/g)].length, 1);
   assert.match(home, /href="\/whats-new"/);
   const index = (await (await render('/blog')).text()).replaceAll('<!-- -->', '');
   const previews = [...index.matchAll(/<article class="blog-preview"[\s\S]*?<\/article>/g)].map((match) => match[0]);
-  assert.equal(previews.length, 7);
-  for (const [i, issue, slug] of [[0, '07', '2026-11-19'], [1, '06', '2026-11-12'], [2, '05', '2026-11-07'], [3, '04', '2026-10-31'], [4, '03', '2026-10-24'], [5, '02', '2026-10-17'], [6, '01', '2026-10-07']]) {
+  assert.equal(previews.length, 8);
+  for (const [i, issue, slug] of [[0, '08', '2026-11-26'], [1, '07', '2026-11-19'], [2, '06', '2026-11-12'], [3, '05', '2026-11-07'], [4, '04', '2026-10-31'], [5, '03', '2026-10-24'], [6, '02', '2026-10-17'], [7, '01', '2026-10-07']]) {
     assert.ok(previews[i].includes(`Issue ${issue}`));
     assert.ok(previews[i].includes(`href="/blog/agentic-iam-digest-${slug}"`));
   }
   const sitemap = await (await render('/sitemap.xml')).text();
-  for (const slug of ['2026-11-19', '2026-11-12', '2026-11-07', '2026-10-31', '2026-10-24', '2026-10-17', '2026-10-07']) assert.ok(sitemap.includes(`https://agentaction.dev/blog/agentic-iam-digest-${slug}`));
-  assert.match(sitemap, /<lastmod>2026-11-20/);
+  for (const slug of ['2026-11-26', '2026-11-19', '2026-11-12', '2026-11-07', '2026-10-31', '2026-10-24', '2026-10-17', '2026-10-07']) assert.ok(sitemap.includes(`https://agentaction.dev/blog/agentic-iam-digest-${slug}`));
+  assert.match(sitemap, /<lastmod>2026-11-30/);
+  const landscape = (await (await render('/landscape')).text()).replaceAll('<!-- -->', '');
+  assert.match(landscape, /Agent Auth \(AAuth\)/);
+  assert.match(landscape, /Charter approved/);
+  assert.match(landscape, /Charter approval is not a final protocol or certification/);
+  assert.match(landscape, /The AAuth entry was reviewed November 30, 2026/);
+  assert.match(landscape, /Other selected catalog and standards entries were reviewed November 13, 2026/);
+  assert.match(landscape, /<h2 id="findings-title">Findings<\/h2>/);
+  assert.match(landscape, /<h2 id="projects-title">Projects<\/h2>/);
 });

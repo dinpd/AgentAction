@@ -1,6 +1,18 @@
 // Add each published issue here so the index and sitemap stay in sync.
 export const posts = [
   {
+    issue: "08",
+    slug: "agentic-iam-digest-2026-11-26",
+    title: "Agentic IAM digest: what are you approving?",
+    date: "2026-11-30",
+    window: "November 20–26, 2026",
+    headline: "What are you approving?",
+    homepageSummary: "Agent mandates, independent supervision, and the consequences that a single tool-call approval can miss.",
+    description: "OpenID launches its AAuth working group, banks test agent mandates, the FCA sets expectations, and new research examines approval across a whole workflow.",
+    image: "/blog/agentic-iam-2026-11-26.jpg",
+    imageAlt: "Separate blue paths pass through glass checkpoints and converge at an amber-lit final threshold.",
+  },
+  {
     issue: "07",
     slug: "agentic-iam-digest-2026-11-19",
     title: "Agentic IAM digest: when agent access needs to change",
