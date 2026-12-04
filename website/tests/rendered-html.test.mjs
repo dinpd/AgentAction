@@ -648,7 +648,7 @@ test("server-renders the governance landscape survey", async () => {
   assert.match(html, /Early as OSS, Live in AgentCore/);
   assert.match(html, /Other selected catalog and standards entries were reviewed November 13, 2026/);
   assert.match(html, /Falcon Guardian AI Kill Switch/);
-  assert.match(html, /Endpoint process termination was described as a future extension/);
+  assert.match(html, /The December 1 OpenShell extension is announced, with no general-availability date/);
   assert.match(html, /https:\/\/www\.crowdstrike\.com\/en-us\/blog\/crowdstrike-introduces-ai-kill-switch\//);
   assert.match(html, /RSA scheduled Discover and Secure for November 16, 2026 and Govern for the first half of 2027/);
   assert.match(html, /October 21 availability was early access/);
@@ -682,7 +682,7 @@ test("server-renders the governance landscape survey", async () => {
   assert.equal(article?.headline, "The AI Agent Governance Landscape");
   assert.equal(article?.image, "https://agentaction.dev/og.png");
   assert.equal(article?.datePublished, "2026-08-26");
-  assert.equal(article?.dateModified, "2026-11-30");
+  assert.equal(article?.dateModified, "2026-12-04");
   assert.equal(article?.publisher?.["@id"], "https://agentaction.dev/#organization");
 });
 
@@ -759,7 +759,7 @@ test("publishes canonical sitemap and robots discovery endpoints", async () => {
   const sitemap = await sitemapResponse.text();
   assert.match(sitemap, /<loc>https:\/\/agentaction\.dev\/<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/agentaction\.dev\/gateway<\/loc>/);
-  assert.match(sitemap, /<loc>https:\/\/agentaction\.dev\/landscape<\/loc>\s*<lastmod>2026-11-30/);
+  assert.match(sitemap, /<loc>https:\/\/agentaction\.dev\/landscape<\/loc>\s*<lastmod>2026-12-04/);
 
   assert.equal(robotsResponse.status, 200);
   assert.match(robotsResponse.headers.get("content-type") ?? "", /^text\/plain\b/i);
@@ -1223,27 +1223,6 @@ test("publishes the catch-up Issue 08 with accurate dates, scoped Landscape evid
   assert.match(html, /trusted telemetry/);
   assert.ok(html.includes('href="/blog/agentic-iam-digest-2026-11-19"'));
   for (const anchor of ['new', 'research', 'vector', 'watch']) assert.ok(html.includes(`id="${anchor}"`));
-  const home = (await (await render('/')).text()).replaceAll('<!-- -->', '');
-  const highlight = home.match(/<section id="iam-digest"[\s\S]*?<\/section>/)?.[0];
-  assert.ok(highlight);
-  assert.match(highlight, /What are you approving/);
-  assert.match(highlight, /November 20–26, 2026/);
-  assert.ok(highlight.includes(`href="${path}"`));
-  assert.ok(highlight.includes('/blog/agentic-iam-2026-11-26.jpg'));
-  assert.ok(home.indexOf('</header>') < home.indexOf('id="iam-digest"'));
-  assert.ok(home.indexOf('id="iam-digest"') < home.indexOf('id="hero-title"'));
-  assert.equal([...home.matchAll(/id="iam-digest"/g)].length, 1);
-  assert.match(home, /href="\/whats-new"/);
-  const index = (await (await render('/blog')).text()).replaceAll('<!-- -->', '');
-  const previews = [...index.matchAll(/<article class="blog-preview"[\s\S]*?<\/article>/g)].map((match) => match[0]);
-  assert.equal(previews.length, 8);
-  for (const [i, issue, slug] of [[0, '08', '2026-11-26'], [1, '07', '2026-11-19'], [2, '06', '2026-11-12'], [3, '05', '2026-11-07'], [4, '04', '2026-10-31'], [5, '03', '2026-10-24'], [6, '02', '2026-10-17'], [7, '01', '2026-10-07']]) {
-    assert.ok(previews[i].includes(`Issue ${issue}`));
-    assert.ok(previews[i].includes(`href="/blog/agentic-iam-digest-${slug}"`));
-  }
-  const sitemap = await (await render('/sitemap.xml')).text();
-  for (const slug of ['2026-11-26', '2026-11-19', '2026-11-12', '2026-11-07', '2026-10-31', '2026-10-24', '2026-10-17', '2026-10-07']) assert.ok(sitemap.includes(`https://agentaction.dev/blog/agentic-iam-digest-${slug}`));
-  assert.match(sitemap, /<lastmod>2026-11-30/);
   const landscape = (await (await render('/landscape')).text()).replaceAll('<!-- -->', '');
   assert.match(landscape, /Agent Auth \(AAuth\)/);
   assert.match(landscape, /Charter approved/);
@@ -1252,4 +1231,59 @@ test("publishes the catch-up Issue 08 with accurate dates, scoped Landscape evid
   assert.match(landscape, /Other selected catalog and standards entries were reviewed November 13, 2026/);
   assert.match(landscape, /<h2 id="findings-title">Findings<\/h2>/);
   assert.match(landscape, /<h2 id="projects-title">Projects<\/h2>/);
+});
+
+
+test("publishes Issue 09 with accurate availability, metadata and discovery", async () => {
+  const path = '/blog/agentic-iam-digest-2026-12-03';
+  const response = await render(path);
+  assert.equal(response.status, 200);
+  const html = (await response.text()).replaceAll('<!-- -->', '');
+  assert.match(html, /Issue 09/);
+  assert.match(html, /November 27–December 3, 2026/);
+  assert.match(html, /December 4, 2026/);
+  const article = structuredData(html).find((entry) => entry['@type'] === 'BlogPosting');
+  assert.equal(article.datePublished, '2026-12-04');
+  assert.equal(article.dateModified, '2026-12-04');
+  assert.equal(article.image, 'https://agentaction.dev/blog/agentic-iam-2026-12-03.jpg');
+  assert.equal(article.mainEntityOfPage, `https://agentaction.dev${path}`);
+  assert.ok(html.includes(`rel="canonical" href="https://agentaction.dev${path}"`));
+  for (const source of [
+    'https://www.salesforce.com/news/stories/agent-identity-business-context/',
+    'https://crowdstrike.gcs-web.com/news-releases/news-release-details/crowdstrike-brings-ai-kill-switch-openshell-nvidia',
+    'https://www.ir.akamai.com/news-releases/news-release-details/akamai-helps-safeguard-enterprise-ai-agents-new-agent-security',
+    'https://arxiv.org/abs/2611.39420v1',
+    'https://arxiv.org/html/2611.39420v1',
+  ]) assert.ok(html.includes(`href="${source}"`), `missing primary source ${source}`);
+  assert.match(html, /announced availability date is December 8/);
+  assert.match(html, /Purchase availability is planned for the first quarter of 2027/);
+  assert.match(html, /no general-availability date for the OpenShell extension/);
+  assert.match(html, /complete by construction/);
+  assert.match(html, /does not establish protection against adaptive attacks/);
+  assert.ok(html.includes('href="/blog/agentic-iam-digest-2026-11-26"'));
+  for (const anchor of ['new', 'research', 'vector', 'watch']) assert.ok(html.includes(`id="${anchor}"`));
+  const home = (await (await render('/')).text()).replaceAll('<!-- -->', '');
+  const highlight = home.match(/<section id="iam-digest"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(highlight);
+  assert.match(highlight, /Who sets the agent’s limits/);
+  assert.match(highlight, /November 27–December 3, 2026/);
+  assert.ok(highlight.includes(`href="${path}"`));
+  assert.ok(highlight.includes('/blog/agentic-iam-2026-12-03.jpg'));
+  assert.ok(home.indexOf('</header>') < home.indexOf('id="iam-digest"'));
+  assert.ok(home.indexOf('id="iam-digest"') < home.indexOf('id="hero-title"'));
+  assert.equal([...home.matchAll(/id="iam-digest"/g)].length, 1);
+  assert.match(home, /href="\/whats-new"/);
+  const index = (await (await render('/blog')).text()).replaceAll('<!-- -->', '');
+  const previews = [...index.matchAll(/<article class="blog-preview"[\s\S]*?<\/article>/g)].map((match) => match[0]);
+  assert.equal(previews.length, 9);
+  for (const [i, issue, slug] of [[0, '09', '2026-12-03'], [1, '08', '2026-11-26'], [2, '07', '2026-11-19'], [3, '06', '2026-11-12'], [4, '05', '2026-11-07'], [5, '04', '2026-10-31'], [6, '03', '2026-10-24'], [7, '02', '2026-10-17'], [8, '01', '2026-10-07']]) {
+    assert.ok(previews[i].includes(`Issue ${issue}`));
+    assert.ok(previews[i].includes(`href="/blog/agentic-iam-digest-${slug}"`));
+  }
+  const sitemap = await (await render('/sitemap.xml')).text();
+  for (const slug of ['2026-12-03', '2026-11-26', '2026-11-19', '2026-11-12', '2026-11-07', '2026-10-31', '2026-10-24', '2026-10-17', '2026-10-07']) assert.ok(sitemap.includes(`https://agentaction.dev/blog/agentic-iam-digest-${slug}`));
+  assert.match(sitemap, /<lastmod>2026-12-04/);
+
+  const landscape = (await (await render('/landscape')).text()).replaceAll('<!-- -->', '');
+  for (const term of ['Salesforce · reviewed December 4, 2026', 'Akamai · reviewed December 4, 2026', 'CrowdStrike · reviewed December 4, 2026', 'Employee-delegated access scheduled December 8', 'Purchase availability planned Q1 2027', 'The AAuth entry was reviewed November 30, 2026']) assert.ok(landscape.includes(term), `missing scoped Landscape evidence ${term}`);
 });

@@ -30,7 +30,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     },
     {
       url: `${siteOrigin}/landscape`,
-      lastModified: "2026-11-30",
+      lastModified: "2026-12-04",
     },
   ];
 }

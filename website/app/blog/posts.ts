@@ -1,6 +1,18 @@
 // Add each published issue here so the index and sitemap stay in sync.
 export const posts = [
   {
+    issue: "09",
+    slug: "agentic-iam-digest-2026-12-03",
+    title: "Agentic IAM digest: who sets the agent’s limits?",
+    date: "2026-12-04",
+    window: "November 27–December 3, 2026",
+    headline: "Who sets the agent’s limits?",
+    homepageSummary: "Explicit permissions, controls where agents execute, and the gap between a security announcement and a deployable boundary.",
+    description: "Salesforce schedules scoped agent identities, CrowdStrike expands its OpenShell plans, Akamai announces cross-platform security, and research tests explicit authorization rules.",
+    image: "/blog/agentic-iam-2026-12-03.jpg",
+    imageAlt: "A blue signal follows a smoked-glass corridor bounded by a slim amber frame, while a side opening remains dark.",
+  },
+  {
     issue: "08",
     slug: "agentic-iam-digest-2026-11-26",
     title: "Agentic IAM digest: what are you approving?",

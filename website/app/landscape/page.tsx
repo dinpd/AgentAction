@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     url: "https://agentaction.dev/landscape",
     title: "The AI Agent Governance Landscape",
     description:
-      "Compare agent governance capabilities and maturity. AAuth reviewed November 30, 2026; Entra and selected products November 20; other selected standards November 13.",
+      "Compare agent governance capabilities and maturity. CrowdStrike, Salesforce and Akamai reviewed December 4, 2026. Other entries retain their scoped review dates.",
     images: [
       {
         url: "/og.png",
@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "The AI Agent Governance Landscape",
     description:
-      "Compare agent governance capabilities and maturity. AAuth reviewed November 30, 2026; Entra and selected products November 20; other selected standards November 13.",
+      "Compare agent governance capabilities and maturity. CrowdStrike, Salesforce and Akamai reviewed December 4, 2026. Other entries retain their scoped review dates.",
     images: ["/og.png"],
   },
 };
@@ -50,7 +50,7 @@ const landscapeStructuredData = {
   description: landscapeDescription,
   image: "https://agentaction.dev/og.png",
   datePublished: "2026-08-26",
-  dateModified: "2026-11-30",
+  dateModified: "2026-12-04",
   author: { "@id": "https://agentaction.dev/#organization" },
   publisher: { "@id": "https://agentaction.dev/#organization" },
   isPartOf: { "@id": "https://agentaction.dev/#website" },
@@ -188,10 +188,11 @@ const tiers: { title: string; index: string; blurb: string; projects: Project[] 
       {
         name: "Falcon Guardian AI Kill Switch",
         href: "https://www.crowdstrike.com/en-us/blog/crowdstrike-introduces-ai-kill-switch/",
-        org: "CrowdStrike · reviewed November 13, 2026",
+        org: "CrowdStrike · reviewed December 4, 2026",
         tags: "Contain",
         status: "Available",
-        note: "Available to Falcon Guardian customers. Connected gateways can cut off model access. Endpoint process termination was described as a future extension.",
+        note: "Connected-gateway controls remain available. The December 1 OpenShell extension is announced, with no general-availability date. Dynamic policy management and native sensor integration are planned.",
+        links: [{ label: "OpenShell extension announcement", href: "https://crowdstrike.gcs-web.com/news-releases/news-release-details/crowdstrike-brings-ai-kill-switch-openshell-nvidia" }],
       },
       {
         name: "Agentic Fabric",
@@ -208,6 +209,22 @@ const tiers: { title: string; index: string; blurb: string; projects: Project[] 
         tags: "Identity, Gate",
         status: "Announced",
         note: "RSA scheduled Discover and Secure for November 16, 2026 and Govern for the first half of 2027. The dates describe separate releases.",
+      },
+      {
+        name: "Agent Identity and Scoped Access",
+        href: "https://www.salesforce.com/news/stories/agent-identity-business-context/",
+        org: "Salesforce · reviewed December 4, 2026",
+        tags: "Identity, Gate",
+        status: "Announced",
+        note: "Employee-delegated access scheduled December 8. Organization-level Headless Toolkit expected early 2027. Distinct identity and narrower scope remain bounded by employee permissions.",
+      },
+      {
+        name: "Agent Security",
+        href: "https://www.ir.akamai.com/news-releases/news-release-details/akamai-helps-safeguard-enterprise-ai-agents-new-agent-security",
+        org: "Akamai · reviewed December 4, 2026",
+        tags: "Monitor, Gate",
+        status: "Announced",
+        note: "Purchase availability planned Q1 2027. Describes cross-platform discovery, access review and attack blocking; shared policy with Workforce Protector is part of the broader vision.",
       },
       {
         name: "Agent Governance Toolkit",
@@ -571,7 +588,7 @@ export default function LandscapePage() {
       <SiteHeader />
 
       <section id="landscape-content" className="landscape-hero" aria-labelledby="landscape-title">
-        <p className="eyebrow">Maintainer survey · Updated November 30, 2026</p>
+        <p className="eyebrow">Maintainer survey · Updated December 4, 2026</p>
         <h1 id="landscape-title">The AI agent governance landscape.</h1>
         <p className="landscape-lede">
           Agent identity, runtime isolation and action authorization solve different
@@ -581,7 +598,8 @@ export default function LandscapePage() {
         </p>
         <p className="landscape-disclosure">
           Maintained by AgentAction, which is listed in the independent tier
-          below. The AAuth entry was reviewed November 30, 2026.
+          below. CrowdStrike, Salesforce, and Akamai entries were reviewed December 4, 2026.
+          The AAuth entry was reviewed November 30, 2026.
           The Entra row, Okta gateway entry, and AgentCore harness entry were reviewed November 20, 2026.
           Other selected catalog and standards entries were reviewed November 13, 2026.
           Other capability-map rows and NVIDIA entries were reviewed September 29, 2026.
