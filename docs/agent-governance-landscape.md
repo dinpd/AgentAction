@@ -5,7 +5,7 @@ largest institutional backing to smallest independent project, with an explicit
 separation between what ships today and what is still a proposal.
 
 Maintained by [AgentAction](https://agentaction.dev). We are listed here too, in the
-independent tier where we belong. CrowdStrike, Salesforce and Akamai entries were reviewed **December 4, 2026**. The AAuth entry was reviewed **November 30, 2026**. Selected catalog and standards entries were
+independent tier where we belong. Immuta, Saviynt and Anthropic entries were reviewed **December 11, 2026**. CrowdStrike, Salesforce and Akamai entries were reviewed **December 4, 2026**. The AAuth entry was reviewed **November 30, 2026**. Selected catalog and standards entries were
 reviewed **November 13, 2026**. The Entra row, Okta gateway entry and AgentCore harness entry were reviewed **November 20, 2026**. Other capability-map rows and NVIDIA entries were reviewed
 **September 29, 2026**. Other catalog entries and figures retain their **August 2026
 baseline** and were not all reverified.
@@ -314,6 +314,9 @@ no temporal or aggregate operators. Note that Oso's open-source library is
 
 | Project | Org (funding) | Tags | Status | License | Stars | Why it matters |
 |---|---|---|---|---|---|---|
+| [Agentic OBO and Dynamic Review Flows](https://www.immuta.com/press-releases/immuta-introduces-autonomous-authorization) | Immuta | Identity, Gate | **Available** | — | — | Reviewed December 11, 2026. Temporary delegated roles are enforced by the data platform. Agentic OBO and review flows are available; Authorization Connect is private preview. |
+| [Agent Identity Authority](https://saviynt.com/press-release/zuma-ai-agent-identity-security) | Saviynt | Identity, Gate | **Live** | — | — | Reviewed December 11, 2026. Generally available within Zuma since December 7. Vendor describes multi-agent delegation and runtime decisions enforced through existing gateways or its Agent Access Gateway. |
+| [Workload authorization grants](https://claude.com/resources/articles/workload-authorization-grant) | Anthropic | Identity, Gate | **Preview** | — | — | Reviewed December 11, 2026. Claude Tag public beta and Claude Managed Agents private beta. Receiving authorization servers apply agent-specific policy. WAG remains an individual IETF draft. |
 | [ToolHive](https://github.com/stacklok/toolhive) | Stacklok ($17.5M A) | Gate | **Live** | Apache-2.0 | 2.0k | **The strongest per-tool authorization in open source.** Cedar policies evaluate `call_tool` before it reaches the server, using tool *arguments* (`arg_` prefixed), JWT claims, and MCP annotations (`readOnlyHint`, `destructiveHint`) as attributes. Founded by the Kubernetes and Sigstore co-creators. No approvals, no receipts. |
 | [Teleport](https://github.com/gravitational/teleport) | Teleport ($1.1B val.) | Gate, Identity | **Live** (MCP support newer) | **AGPL-3.0** core | 20.5k | `allow.mcp.tools` / `deny.mcp.tools` with globs and regex, enforced pre-execution. Mints a signed JWT the upstream verifies via JWKS, carrying **identity claims only**. See finding 3. |
 | [Pomerium](https://github.com/pomerium/pomerium) | Pomerium ($13.75M A) | Gate, Identity | **Live** (MCP support newer) | Apache-2.0 | 4.8k | An `mcp_tool` policy criterion matching tool names by exact/prefix/suffix/list, tied to user identity. Same signed-assertion-to-upstream pattern as Teleport, same identity-only limitation. MCP support lives in the docs, not the README. |

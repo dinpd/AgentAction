@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     url: "https://agentaction.dev/landscape",
     title: "The AI Agent Governance Landscape",
     description:
-      "Compare agent governance capabilities and maturity. CrowdStrike, Salesforce and Akamai reviewed December 4, 2026. Other entries retain their scoped review dates.",
+      "Compare agent governance capabilities and maturity. Immuta, Saviynt and Anthropic reviewed December 11, 2026. Other entries retain their scoped review dates.",
     images: [
       {
         url: "/og.png",
@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "The AI Agent Governance Landscape",
     description:
-      "Compare agent governance capabilities and maturity. CrowdStrike, Salesforce and Akamai reviewed December 4, 2026. Other entries retain their scoped review dates.",
+      "Compare agent governance capabilities and maturity. Immuta, Saviynt and Anthropic reviewed December 11, 2026. Other entries retain their scoped review dates.",
     images: ["/og.png"],
   },
 };
@@ -50,7 +50,7 @@ const landscapeStructuredData = {
   description: landscapeDescription,
   image: "https://agentaction.dev/og.png",
   datePublished: "2026-08-26",
-  dateModified: "2026-12-04",
+  dateModified: "2026-12-11",
   author: { "@id": "https://agentaction.dev/#organization" },
   publisher: { "@id": "https://agentaction.dev/#organization" },
   isPartOf: { "@id": "https://agentaction.dev/#website" },
@@ -330,6 +330,30 @@ const tiers: { title: string; index: string; blurb: string; projects: Project[] 
     blurb: "Where most of the practical, deployable per-tool enforcement lives today.",
     projects: [
       {
+        name: "Agentic OBO and Dynamic Review Flows",
+        href: "https://www.immuta.com/press-releases/immuta-introduces-autonomous-authorization",
+        org: "Immuta · reviewed December 11, 2026",
+        tags: "Identity, Gate",
+        status: "Available",
+        note: "Temporary delegated roles are enforced by the data platform. Agentic OBO and review flows are available; Authorization Connect is private preview.",
+      },
+      {
+        name: "Agent Identity Authority",
+        href: "https://saviynt.com/press-release/zuma-ai-agent-identity-security",
+        org: "Saviynt · reviewed December 11, 2026",
+        tags: "Identity, Gate",
+        status: "Live",
+        note: "Generally available within Zuma since December 7. Vendor describes multi-agent delegation and runtime decisions enforced through existing gateways or its Agent Access Gateway.",
+      },
+      {
+        name: "Workload authorization grants",
+        href: "https://claude.com/resources/articles/workload-authorization-grant",
+        org: "Anthropic · reviewed December 11, 2026",
+        tags: "Identity, Gate",
+        status: "Preview",
+        note: "Claude Tag public beta and Claude Managed Agents private beta. Receiving authorization servers apply agent-specific policy. WAG remains an individual IETF draft.",
+      },
+      {
         name: "ToolHive",
         href: "https://github.com/stacklok/toolhive",
         org: "Stacklok",
@@ -588,7 +612,7 @@ export default function LandscapePage() {
       <SiteHeader />
 
       <section id="landscape-content" className="landscape-hero" aria-labelledby="landscape-title">
-        <p className="eyebrow">Maintainer survey · Updated December 4, 2026</p>
+        <p className="eyebrow">Maintainer survey · Updated December 11, 2026</p>
         <h1 id="landscape-title">The AI agent governance landscape.</h1>
         <p className="landscape-lede">
           Agent identity, runtime isolation and action authorization solve different
@@ -598,7 +622,8 @@ export default function LandscapePage() {
         </p>
         <p className="landscape-disclosure">
           Maintained by AgentAction, which is listed in the independent tier
-          below. CrowdStrike, Salesforce, and Akamai entries were reviewed December 4, 2026.
+          below. Immuta, Saviynt, and Anthropic entries were reviewed December 11, 2026.
+          CrowdStrike, Salesforce, and Akamai entries were reviewed December 4, 2026.
           The AAuth entry was reviewed November 30, 2026.
           The Entra row, Okta gateway entry, and AgentCore harness entry were reviewed November 20, 2026.
           Other selected catalog and standards entries were reviewed November 13, 2026.
