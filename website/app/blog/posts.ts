@@ -1,6 +1,18 @@
 // Add each published issue here so the index and sitemap stay in sync.
 export const posts = [
   {
+    issue: "10",
+    slug: "agentic-iam-digest-2026-12-10",
+    title: "Agentic IAM digest: what does the test prove?",
+    date: "2026-12-11",
+    window: "December 4–10, 2026",
+    headline: "What does the test prove?",
+    homepageSummary: "MCP interoperability results, agent-specific credentials, and delegated data access put different parts of the trust chain to the test.",
+    description: "OpenID reports MCP interoperability, Anthropic adds workload authorization grant betas, Immuta separates delegated access from preview tooling, and research examines permission-test validity.",
+    image: "/blog/agentic-iam-2026-12-10.jpg",
+    imageAlt: "An amber inspection frame highlights a blue bridge between two glass checkpoints, leaving a separate path outside the frame.",
+  },
+  {
     issue: "09",
     slug: "agentic-iam-digest-2026-12-03",
     title: "Agentic IAM digest: who sets the agent’s limits?",
