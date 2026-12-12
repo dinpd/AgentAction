@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { RegistryCatalog, normalizeServer, withProviderSetup, parseCatalogQuery, REGISTRY_URL, MAX_CATALOG_PAGES, type CatalogStorage } from "../src/mcp-registry.ts";
+import { RegistryCatalog, normalizeServer, withProviderSetup, parseCatalogQuery, REGISTRY_URL, MAX_CATALOG_PAGES, REGISTRY_REFRESH_MS, REGISTRY_RETRY_MS, REGISTRY_IDLE_MS, type CatalogStorage } from "../src/mcp-registry.ts";
 import worker from "../src/worker.ts";
 import demo from "../src/demo-worker.ts";
 import { mcpMatching } from '../src/mcp-matching.ts';
@@ -25,8 +25,8 @@ function harness(pages: unknown[]) {
   };
   const catalog = new RegistryCatalog(storage, fetcher, () => now);
   const search = (query = "", capability = "", offset = 0) => catalog.search({ query, capability, offset });
-  const tick = async () => { now = alarm || now; alarm = null; await catalog.alarm(); };
-  return { catalog, search, tick, requests, pages, storage, db };
+  const tick = async () => { now = Math.max(now, alarm || now); alarm = null; await catalog.alarm(); };
+  return { catalog, search, tick, requests, pages, storage, db, getAlarm: () => alarm, getNow: () => now, advance: (ms: number) => { now += ms; } };
 }
 const page = (servers: unknown[], nextCursor?: string) => ({ servers, metadata: { nextCursor } });
 
@@ -68,7 +68,7 @@ test("indexes all pages, categorizes capabilities, ranks names, paginates and ne
   assert.equal(h.requests.length, 1); assert.ok(!h.requests[0].includes("search=")); h.db.close();
 });
 
-test("hourly atomic refresh removes deleted entries and preserves a last good catalog on failure", async () => {
+test("atomic refresh removes deleted entries and preserves a last good catalog on failure", async () => {
   const h = harness([page([entry("mail", "Email")]), page([entry("fresh", "Database")], "next"), new Error("SECRET upstream"), page([entry("mail", "Email", {}, { status: "deprecated" }), entry("new", "SQL")])]);
   await h.search(); await h.tick(); const stamp = (await h.search()).updatedAt;
   await h.tick(); assert.equal((await h.search()).servers[0].title, "mail"); assert.equal((await h.search()).indexing, true);
@@ -211,4 +211,81 @@ test('Apify Actor setup resolves both fresh registry entries and existing snapsh
   }
   assert.deepEqual(withProviderSetup({...old,endpoints:['https://custom.vendor.com/mcp']}).endpoints,['https://custom.vendor.com/mcp']);
   h.db.close();
+});
+
+const DAY = 86_400_000, HOUR = 3_600_000;
+const lastSearchAt = (h: ReturnType<typeof harness>) => JSON.parse(String(h.db.prepare("SELECT payload FROM registry_state WHERE id=1").get()!.payload)).lastSearchAt;
+
+test("official registry refreshes daily, not hourly, and stale follows the same interval", async () => {
+  assert.equal(REGISTRY_REFRESH_MS, DAY);
+  const h = harness([page([entry("mail", "Email")])]);
+  await h.search(); await h.tick(); const done = h.getNow();
+  assert.equal(h.getAlarm(), done + DAY);
+  h.advance(DAY - HOUR); assert.equal((await h.search()).stale, false);
+  h.advance(HOUR); assert.equal((await h.search()).stale, true); h.db.close();
+});
+
+test("failed refresh retries after the full interval when a catalog exists and after an hour when none does", async () => {
+  const withActive = harness([page([entry("mail", "Email")]), new Error("down")]);
+  await withActive.search(); await withActive.tick(); await withActive.tick();
+  assert.equal(withActive.getAlarm(), withActive.getNow() + REGISTRY_REFRESH_MS);
+  const empty = harness([new Error("down")]);
+  await empty.search(); await empty.tick();
+  assert.equal(REGISTRY_RETRY_MS, HOUR);
+  assert.equal(empty.getAlarm(), empty.getNow() + HOUR); assert.equal((await empty.search()).unavailable, true);
+  withActive.db.close(); empty.db.close();
+});
+
+test("lastSearchAt is written at most once per hour", async () => {
+  const h = harness([page([entry("mail", "Email")])]);
+  await h.search(); const first = lastSearchAt(h); assert.equal(first, h.getNow());
+  h.advance(HOUR - 1); await h.search(); await h.search(); assert.equal(lastSearchAt(h), first);
+  h.advance(1); await h.search(); assert.equal(lastSearchAt(h), h.getNow()); h.db.close();
+});
+
+test("idle registry stops refreshing and the next search restarts it", async () => {
+  const h = harness([page([entry("mail", "Email")]), page([entry("fresh", "Database")])]);
+  await h.search(); await h.tick(); assert.equal(h.requests.length, 1);
+  // Daily alarms keep firing while searches happen at least weekly.
+  h.advance(REGISTRY_IDLE_MS - HOUR); await h.search();
+  await h.tick(); assert.equal(h.requests.length, 2);
+  // Now nobody searches for longer than the idle window.
+  h.pages.push(page([entry("never", "Email")]));
+  h.advance(REGISTRY_IDLE_MS + DAY); const alarm = h.getAlarm();
+  await h.catalog.alarm();
+  assert.equal(h.requests.length, 2); assert.equal(h.getAlarm(), alarm);
+  const writes = h.db.prepare("SELECT payload FROM registry_state WHERE id=1").get()!.payload;
+  await h.catalog.alarm(); assert.equal(h.db.prepare("SELECT payload FROM registry_state WHERE id=1").get()!.payload, writes);
+  h.db.close();
+});
+
+test("idle alarm is not re-armed and search arms it again", async () => {
+  const h = harness([page([entry("mail", "Email")]), page([entry("fresh", "Database")])]);
+  await h.search(); await h.tick();
+  h.advance(REGISTRY_IDLE_MS + DAY);
+  // Mimic the platform: the fired alarm is cleared before alarm() runs.
+  await h.tick();
+  assert.equal(h.requests.length, 1); assert.equal(h.getAlarm(), null);
+  const stale = await h.search();
+  assert.equal(stale.stale, true); assert.equal(stale.servers[0].title, "mail"); assert.notEqual(h.getAlarm(), null);
+  await h.tick(); assert.equal(h.requests.length, 2); assert.equal((await h.search()).servers[0].title, "fresh"); h.db.close();
+});
+
+test("an in-progress crawl completes even when the registry has gone idle", async () => {
+  const h = harness([page([entry("mail", "Email")]), page([entry("a", "SQL")], "c1"), page([entry("b", "SQL")], "c2"), page([entry("c", "SQL")])]);
+  await h.search(); await h.tick(); await h.tick();
+  h.advance(REGISTRY_IDLE_MS + DAY);
+  await h.tick(); await h.tick();
+  assert.equal(h.requests.length, 4); const result = await h.search();
+  assert.equal(result.indexing, false); assert.deepEqual(result.servers.map(s => s.title).sort(), ["a", "b", "c"]); h.db.close();
+});
+
+test("catalog limit leaves room for the registry and a final page at the limit still completes", async () => {
+  assert.ok(MAX_CATALOG_PAGES >= 3000);
+  assert.doesNotThrow(() => parseCatalogQuery(new URLSearchParams({ offset: String(MAX_CATALOG_PAGES * 100) })));
+  assert.throws(() => parseCatalogQuery(new URLSearchParams({ offset: String(MAX_CATALOG_PAGES * 100 + 1) })));
+  const h = harness([page([entry("last", "Email")])]);
+  await h.search(); h.db.prepare("INSERT OR REPLACE INTO registry_state VALUES (1, ?)").run(JSON.stringify({ nextRefresh: 0, pending: { generation: "g", pages: MAX_CATALOG_PAGES - 1, cursors: [] } }));
+  await h.tick(); const result = await h.search();
+  assert.equal(result.unavailable, false); assert.equal(result.total, 1); h.db.close();
 });
