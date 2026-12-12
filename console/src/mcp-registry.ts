@@ -44,12 +44,23 @@ export type CatalogStorage = {
 };
 type Snapshot = { generation: string; updatedAt: number };
 type Pending = { generation: string; pages: number; cursor?: string; cursors: string[] };
-type State = { active?: Snapshot; pending?: Pending; nextRefresh: number; error?: string };
+type State = { active?: Snapshot; pending?: Pending; nextRefresh: number; error?: string; lastSearchAt?: number };
 export function catalogSearchText(server: CatalogServer): string {
   return `${server.name} ${server.title} ${server.description} ${server.catalogEvidence?.tools.map(t => `${t.name.replace(/[_-]/g,' ')} ${t.description} ${JSON.stringify(t.inputSchema || {})} ${JSON.stringify(t.outputSchema || {})}`).join(' ') || ''}`.slice(0, 90000).toLowerCase();
 }
 const HOUR = 3_600_000;
-export const MAX_CATALOG_PAGES = 1000;
+const DAY = 24 * HOUR;
+// Every refresh rewrites the whole catalog (hundreds of thousands of Durable
+// Object SQLite rows written), so the default cadence is daily, not hourly.
+export const REGISTRY_REFRESH_MS = DAY;
+// A failed refresh with no complete catalog to fall back on retries sooner.
+export const REGISTRY_RETRY_MS = HOUR;
+// Scheduled refreshes stop after this long without a search; the next search restarts them.
+export const REGISTRY_IDLE_MS = 7 * DAY;
+// lastSearchAt is persisted at most this often, so searches cost about one write per hour.
+const SEARCH_TOUCH_MS = HOUR;
+// The official registry has ~91k latest servers at 100 per page (~910 pages); leave room for growth.
+export const MAX_CATALOG_PAGES = 3000;
 const short = (v: unknown, max: number) => typeof v === "string" ? v.trim().slice(0, max) : "";
 const record = (v: unknown): Record<string, unknown> => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
 const words = (v: string) => v.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
@@ -141,14 +152,18 @@ export class RegistryCatalog {
   private source?: CatalogSource;
   constructor(storage: CatalogStorage, fetcher: typeof fetch = (input, init) => fetch(input, init), clock = Date.now, source?: CatalogSource) {
     this.storage = storage; this.fetcher = fetcher; this.clock = clock; this.source = source;
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS registry_servers (generation TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, search TEXT NOT NULL, tags TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(generation, name))");
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS registry_servers (generation TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, search TEXT NOT NULL, tags TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(generation, name)) WITHOUT ROWID");
     storage.sql.exec("CREATE TABLE IF NOT EXISTS registry_state (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)");
   }
+  private interval(): number { return this.source?.refreshMs || REGISTRY_REFRESH_MS; }
   private state(): State { const row = this.storage.sql.exec("SELECT payload FROM registry_state WHERE id = 1").toArray()[0]; return row ? JSON.parse(String(row.payload)) as State : { nextRefresh: 0 }; }
   private save(state: State) { this.storage.sql.exec("INSERT OR REPLACE INTO registry_state VALUES (1, ?)", JSON.stringify(state)); }
   async search(input: CatalogQuery): Promise<CatalogResult> {
     // Validate again at the RPC boundary.
     const { query, capability, auth, offset, mode } = parseCatalogQuery(new URLSearchParams({ q: input.query, capability: input.capability, auth: input.auth ?? "", offset: String(input.offset),...(input.mode===undefined?{}:{mode:input.mode}) }));
+    // Record activity at most hourly. No await between this read and write.
+    const seen = this.state(), at = this.clock();
+    if (seen.lastSearchAt === undefined || at - seen.lastSearchAt >= SEARCH_TOUCH_MS) this.save({ ...seen, lastSearchAt: at });
     if (await this.storage.getAlarm() === null) await this.storage.setAlarm(Math.max(this.clock() + 1, this.state().nextRefresh));
     // Read the snapshot after the scheduling awaits; no await may split this
     // state read from its SQL queries while a refresh swaps generations.
@@ -187,7 +202,7 @@ export class RegistryCatalog {
     if(mode!=='suggest') rankParams.push(query.toLowerCase(),query.toLowerCase());
     const result = this.storage.sql.exec(`SELECT payload FROM registry_servers WHERE ${where} ORDER BY (${rank}) DESC, name ASC LIMIT 20 OFFSET ?`, ...params, ...rankParams, offset).toArray();
     const indexing = Boolean(state.pending) || (!state.active && !state.error);
-    const stale = Boolean(state.active && (state.error || this.clock() - state.active.updatedAt >= (this.source?.refreshMs || HOUR)));
+    const stale = Boolean(state.active && (state.error || this.clock() - state.active.updatedAt >= this.interval()));
     const authPending = this.storage.sql.exec("SELECT 1 FROM registry_servers WHERE generation = ? AND instr(tags, '|auth:') = 0 LIMIT 1", selected).toArray().length > 0;
     const coverage = this.storage.sql.exec("SELECT count(*) AS listings, sum(CASE WHEN instr(tags, '|catalog:tools|') > 0 THEN 1 ELSE 0 END) AS withTools FROM registry_servers WHERE generation = ?", selected).toArray()[0];
     return { sources: [{ name: this.source?.label || 'Official MCP Registry', status: state.error ? 'unavailable' : indexing ? 'indexing' : stale ? 'stale' : 'ready', listings: Number(coverage.listings), withTools: Number(coverage.withTools || 0), updatedAt: state.active ? new Date(state.active.updatedAt).toISOString() : null, ...(this.source?.id === 'glama' ? {note:'Glama limits directory pagination to roughly 1,000 connectors. This is a catalog sample, not universal coverage.'} : {}) }], servers: result.map(row => {
@@ -205,6 +220,8 @@ export class RegistryCatalog {
   async alarm(): Promise<void> {
     const state = this.state(), now = this.clock();
     if (!state.pending && state.nextRefresh > now) { await this.storage.setAlarm(state.nextRefresh); return; }
+    // Idle: nobody searched recently, so stop the schedule. search() re-arms it.
+    if (!state.pending && state.active && now - (state.lastSearchAt ?? 0) > REGISTRY_IDLE_MS) return;
     state.pending ||= { generation: crypto.randomUUID(), pages: 0, cursors: [] };
     const pending = state.pending;
     this.save(state);
@@ -231,8 +248,8 @@ export class RegistryCatalog {
       // Do not publish a partial refresh or leak upstream response/error content.
       this.storage.transactionSync(() => {
         this.storage.sql.exec("DELETE FROM registry_servers WHERE generation = ?", pending.generation);
-        state.pending = undefined; state.nextRefresh = this.clock() + HOUR;
-        state.error = "Registry refresh failed or exceeded the catalog limit. Showing the last complete catalog when available; retry is scheduled within an hour. Manual connection is still available.";
+        state.pending = undefined; state.nextRefresh = this.clock() + (state.active ? this.interval() : REGISTRY_RETRY_MS);
+        state.error = "Registry refresh failed or exceeded the catalog limit. Showing the last complete catalog when available; the refresh will be retried automatically. Manual connection is still available.";
         this.save(state);
       });
       await this.storage.setAlarm(state.nextRefresh);
@@ -248,7 +265,7 @@ export class RegistryCatalog {
       if (typeof cursor === "string" && cursor) { pending.cursor = cursor; pending.cursors.push(cursor); }
       else {
         state.active = { generation: pending.generation, updatedAt: this.clock() };
-        state.pending = undefined; state.error = undefined; state.nextRefresh = this.clock() + (this.source?.refreshMs || HOUR);
+        state.pending = undefined; state.error = undefined; state.nextRefresh = this.clock() + this.interval();
         this.storage.sql.exec("DELETE FROM registry_servers WHERE generation != ?", pending.generation);
       }
       this.save(state);

@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-No changes yet.
+### Changed
+
+- The hosted MCP registry catalog now refreshes the official registry once a day instead of hourly, stops scheduled refreshes after seven days without a search (the next search restarts them), and raises the catalog page limit from 1,000 to 3,000 pages so the growing registry no longer hits "Catalog limit reached". This sharply reduces Durable Object storage writes. Search results and API responses are unchanged; new catalog tables use `WITHOUT ROWID` (existing objects keep their current table).
+
+### Compatibility
+
+- Backward-compatible. No migration is required.
 
 ## 0.60.4 - 2026-11-24
 
