@@ -27,6 +27,7 @@ boundaries.
 | Experience | What it demonstrates |
 | --- | --- |
 | [MCP Readiness Check](https://agentaction-mcp-check.drisw.workers.dev/) | Anonymous server inspection, actionable guidance and exportable profiles; opt-in public evidence reused in discovery. |
+| [MCP server for AI assistants](mcp-server/README.md) | A hosted MCP server that lets assistants verify AgentAction receipts, read a workspace's audit trail with a read-only key, and check public MCP servers; also runnable over stdio or Docker. Preview. |
 | [Shared authority across providers](https://shared-authority.agentaction.dev/) | Synthetic refund and case closure through separately deployed providers using one authority, distinct signing keys and durable state; challenge eight trust boundaries. |
 | [Gateway and refund control](https://refund.agentaction.dev/) | Approval, scoped JIT authority, idempotency, audit, and provider-tool authorization in a support workflow. |
 | [Workato reference integration](integrations/workato-agentaction/) | A private recipe requests an exact-scope human approval, waits durably, and returns a synthetic refund's signed outcome and frozen intent evidence. |

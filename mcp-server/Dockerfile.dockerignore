@@ -1,0 +1,7 @@
+# The build context is the repository root; send only what the image build reads.
+*
+!mcp-server
+!console/src
+mcp-server/node_modules
+mcp-server/dist
+mcp-server/.wrangler

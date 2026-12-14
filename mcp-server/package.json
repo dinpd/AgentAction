@@ -1,0 +1,47 @@
+{
+  "name": "@agentaction/mcp-server",
+  "version": "0.62.0",
+  "description": "AgentAction MCP server: verify receipts, read a workspace audit trail and check public MCP servers.",
+  "mcpName": "dev.agentaction/mcp",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "agentaction-mcp": "dist/stdio.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dinpd/agentaction.git",
+    "directory": "mcp-server"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test --import tsx tests/*.test.ts",
+    "smoke": "node --import tsx scripts/smoke.ts",
+    "dev": "wrangler dev",
+    "dry-run": "wrangler deploy --dry-run --outdir /tmp/agentaction-mcp-dist",
+    "start:stdio": "node --import tsx src/stdio.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@cfworker/json-schema": "^4.1.8",
+    "@types/node": "^25.9.1",
+    "esbuild": "^0.28.1",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.94.0"
+  }
+}
