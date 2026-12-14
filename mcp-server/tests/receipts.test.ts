@@ -133,3 +133,23 @@ test("a gateway failure while fetching keys is a tool failure, not an invalid re
   await assert.rejects(gatewayJwks(fakeGateway(() => { throw new Error("boom"); }))(), /could not be reached/);
   await assert.rejects(gatewayJwks(fakeGateway(() => new Response("<html>")))(), /not valid JSON/);
 });
+
+test("out-of-range timestamps give a structured result, not an error", async () => {
+  const wild = await verify(await sign(key, claimsAt(seconds, { iat: 1e20, exp: 1e20 })));
+  assert.equal(wild.valid, false);
+  assert.equal(wild.reason_code, "invalid_timestamp");
+  assert.equal(wild.issued_at, undefined);
+  assert.equal(wild.expires_at, undefined);
+  const tampered = await verify(tamper(await sign(key, claimsAt(seconds)), (claims) => { claims.exp = 1e20; claims.iat = -1e20; }));
+  assert.equal(tampered.reason_code, "signature_invalid");
+  const expired = await verify(await sign(key, claimsAt(seconds, { exp: -1e20 })));
+  assert.equal(expired.reason_code, "invalid_timestamp");
+});
+
+test("a signed receipt with only an out-of-range expiry or not-before is invalid with a reason", async () => {
+  for (const claim of ["exp", "nbf"]) for (const value of [1e20, -1e20]) {
+    const result = await verify(await sign(key, claimsAt(seconds, { [claim]: value })));
+    assert.equal(result.valid, false, `${claim}=${value}`);
+    assert.match(result.reason_code, /invalid_timestamp|expired/);
+  }
+});

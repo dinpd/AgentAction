@@ -112,7 +112,7 @@ signing key refreshes it, at most every 30 seconds), and checks:
 Result (`structuredContent`): `valid` (true or false), `reason` and
 `reason_code` (`valid`, `malformed`, `algorithm_not_allowed`, `key_not_found`,
 `signature_invalid`, `issuer_mismatch`, `audience_mismatch`, `expired`,
-`missing_expiry`, `not_yet_valid`, `missing_receipt`, `claims_inconsistent`),
+`missing_expiry`, `invalid_timestamp`, `not_yet_valid`, `missing_receipt`, `claims_inconsistent`),
 per-check results, the token `header`, the decoded `claims`, `issued_at`,
 `expires_at`, and `claims_verified`. **When `claims_verified` is false (a
 tampered or foreign receipt) the claims are shown for diagnosis only; do not

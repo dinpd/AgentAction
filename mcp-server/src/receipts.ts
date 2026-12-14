@@ -53,8 +53,11 @@ function jsonPart(value: string): Record<string, unknown> | undefined {
   } catch { return undefined; }
 }
 
-const iso = (seconds: unknown): string | undefined =>
-  typeof seconds === "number" && Number.isFinite(seconds) ? new Date(seconds * 1000).toISOString() : undefined;
+const iso = (seconds: unknown): string | undefined => {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return undefined;
+  const date = new Date(seconds * 1000);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+};
 
 /**
  * Keys come from the gateway's JWKS and are cached for a short time. An unknown `kid` forces one
@@ -166,7 +169,10 @@ export async function verifyReceipt(input: unknown, options: VerifyOptions): Pro
   result.checks.audience = audiences.includes(options.audience) ? "pass" : "fail";
   if (result.checks.audience === "fail") fail("audience_mismatch", `The audience does not include the expected ${JSON.stringify(options.audience)}.`);
 
-  if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp)) {
+  const unusable = (["exp", "iat", "nbf"] as const).filter((name) => claims[name] !== undefined && (typeof claims[name] !== "number" || iso(claims[name]) === undefined));
+  if (unusable.length) {
+    result.checks.expiry = "fail"; fail("invalid_timestamp", `The receipt's ${unusable.join(", ")} claim is not a usable time.`);
+  } else if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp)) {
     result.checks.expiry = "fail"; fail("missing_expiry", "The receipt has no expiry time (exp), so it cannot be treated as current.");
   } else if (claims.exp <= nowSeconds) {
     result.checks.expiry = "fail"; fail("expired", `The receipt expired at ${result.expires_at}.`);
