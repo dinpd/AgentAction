@@ -20,7 +20,9 @@ runs `npm ci`, `npm run lint`, `npm test` and then `npx wrangler deploy
 - push to `main` touching `website/**`, `recipes/**` or the workflow file;
 - a release being published or edited, so the homepage card and `/whats-new`
   pick up new or corrected highlights (the release job always checks out
-  `main`, never the tag);
+  `main`, never the tag). Releases made by the Release AgentAction workflow use
+  `GITHUB_TOKEN`, which raises no `release` event, so the site also rebuilds
+  when that workflow completes successfully (`workflow_run`);
 - manual `workflow_dispatch` (only deploys from `main`).
 
 ## Repository secrets (GitHub Actions)
