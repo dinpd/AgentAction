@@ -5401,3 +5401,124 @@ function refundTriageSpecification(): Record<string, unknown> {
     ],
   };
 }
+
+async function seedAuditEvents(env: Record<string, unknown>, ctx: TestContext): Promise<void> {
+  const events: Array<Record<string, unknown>> = [
+    { type: "test.audit", tenant_id: "ws-a", intent_id: "shared-intent", approval_id: "shared-approval", marker: "a-1" },
+    { type: "test.audit", tenant_id: "ws-b", intent_id: "shared-intent", approval_id: "shared-approval", marker: "b-1" },
+    { type: "test.audit", tenant_id: "ws-b", intent_id: "only-b", marker: "b-2" },
+    { type: "test.audit", intent_id: "shared-intent", approval_id: "shared-approval", marker: "none-1" },
+    { type: "test.audit", tenant_id: null, intent_id: "shared-intent", marker: "null-1" },
+  ];
+  for (const event of events) {
+    const stored = await call(env, ctx, "POST", "/audit/webhook/agentid", event, { authorization: "Bearer hook" });
+    assert.equal(stored.status, 202);
+  }
+}
+
+function auditMarkers(response: { body: any }): string[] {
+  return response.body.events.map((event: any) => String(event.payload.marker)).sort();
+}
+
+test("tenant-route audit reads are limited to the route workspace for every credential", async () => {
+  for (const credential of ["public-api-key", "internal-service-token"]) {
+    const env = {
+      JIT_GRANTS: new MemoryNamespace(),
+      AGENTID_API_KEY: "public-api-key",
+      AGENTID_INTERNAL_SERVICE_TOKEN: "internal-service-token",
+      AGENTID_AUDIT_WEBHOOK_TOKEN: "hook",
+    };
+    const ctx = new TestContext();
+    await seedAuditEvents(env, ctx);
+    const headers = { authorization: `Bearer ${credential}` };
+
+    const all = await call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, headers);
+    assert.equal(all.status, 200);
+    assert.deepEqual(auditMarkers(all), ["a-1"]);
+    assert.equal(all.body.tenant_id, "ws-a");
+
+    const byIntent = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?intent_id=shared-intent", undefined, headers);
+    assert.deepEqual(auditMarkers(byIntent), ["a-1"]);
+    const byApproval = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?approval_id=shared-approval", undefined, headers);
+    assert.deepEqual(auditMarkers(byApproval), ["a-1"]);
+
+    const sameTenant = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?tenant_id=ws-a", undefined, headers);
+    assert.equal(sameTenant.status, 200);
+    assert.deepEqual(auditMarkers(sameTenant), ["a-1"]);
+
+    const otherTenant = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?tenant_id=ws-b", undefined, headers);
+    assert.equal(otherTenant.status, 403);
+    assert.equal(otherTenant.body.events, undefined);
+
+    const emptyTenant = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?tenant_id=", undefined, headers);
+    assert.equal(emptyTenant.status, 403);
+  }
+});
+
+test("audit records without a tenant never appear under a named workspace", async () => {
+  const env = { JIT_GRANTS: new MemoryNamespace(), AGENTID_AUDIT_WEBHOOK_TOKEN: "hook" };
+  const ctx = new TestContext();
+  await seedAuditEvents(env, ctx);
+  const scoped = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?limit=250");
+  assert.deepEqual(auditMarkers(scoped), ["a-1"]);
+  const unrelated = await call(env, ctx, "GET", "/tenants/ws-c/audit/events?limit=250");
+  assert.deepEqual(auditMarkers(unrelated), []);
+});
+
+test("OIDC callers bound to one workspace only read that workspace's audit events", async () => {
+  const secret = "audit-scope-test-secret";
+  const issuer = "https://identity.example.com";
+  const manifest = trustedObservationManifest({
+    verification_methods: ["oidc"],
+    oidc_subjects: ["observer"],
+    oidc_issuers: [issuer],
+  }, {
+    agent: {
+      id: "customer-support-refund-agent",
+      name: "Customer Support Refund Agent",
+      owner: "support-platform-team",
+      environment: "production",
+      purpose: "Audit scoping tests",
+    },
+    oidc: {
+      enabled: true,
+      issuer,
+      audiences: ["agentpass-gateway"],
+      token_validation: "demo_hs256",
+      claim_mapping: { tenant_id: "tenant_id", agent_id: "agent_id" },
+    },
+  });
+  const env = {
+    JIT_GRANTS: new MemoryNamespace(),
+    AGENTID_DEMO_OIDC_SECRET: secret,
+    AGENTID_MANIFEST_JSON: JSON.stringify(manifest),
+    AGENTID_AUDIT_WEBHOOK_TOKEN: "hook",
+  };
+  const ctx = new TestContext();
+  await seedAuditEvents(env, ctx);
+  const token = await signHs256Jwt({
+    iss: issuer,
+    aud: "agentpass-gateway",
+    sub: "observer",
+    tenant_id: "ws-a",
+    agent_id: "customer-support-refund-agent",
+    exp: Math.floor(Date.now() / 1_000) + 600,
+  }, secret);
+  const headers = { authorization: `Bearer ${token}` };
+
+  const unscoped = await call(env, ctx, "GET", "/audit/events?limit=250", undefined, headers);
+  assert.equal(unscoped.status, 200);
+  assert.deepEqual(auditMarkers(unscoped), ["a-1"]);
+  const unscopedFiltered = await call(env, ctx, "GET", "/audit/events?intent_id=shared-intent", undefined, headers);
+  assert.deepEqual(auditMarkers(unscopedFiltered), ["a-1"]);
+  const ownTenant = await call(env, ctx, "GET", "/audit/events?tenant_id=ws-a", undefined, headers);
+  assert.deepEqual(auditMarkers(ownTenant), ["a-1"]);
+  const otherTenant = await call(env, ctx, "GET", "/audit/events?tenant_id=ws-b", undefined, headers);
+  assert.equal(otherTenant.status, 403);
+  assert.equal(otherTenant.body.events, undefined);
+  const scoped = await call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, headers);
+  assert.deepEqual(auditMarkers(scoped), ["a-1"]);
+  const otherRoute = await call(env, ctx, "GET", "/tenants/ws-b/audit/events", undefined, headers);
+  assert.equal(otherRoute.status, 403);
+  assert.equal(otherRoute.body.events, undefined);
+});
