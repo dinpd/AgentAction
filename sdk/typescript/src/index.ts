@@ -842,16 +842,22 @@ export class AgentActionClient {
     );
   }
 
+  /**
+   * Reads recent audit events. With `tenantId` it calls `/tenants/<tenantId>/audit/events`, which
+   * returns only that workspace's events and also accepts a workspace audit key. Without
+   * `tenantId` it calls the unscoped `/audit/events`, which since gateway 0.61.0 returns only the
+   * default workspace (events without a tenant); it never returns another workspace's events.
+   */
   async listAuditEvents(
     options: { tenantId?: string; intentId?: string; approvalId?: string; jitGrantId?: string; limit?: number } = {},
   ): Promise<AuditListResponse> {
     const search = new URLSearchParams();
-    if (options.tenantId) search.set("tenant_id", options.tenantId);
     if (options.intentId) search.set("intent_id", options.intentId);
     if (options.approvalId) search.set("approval_id", options.approvalId);
     if (options.jitGrantId) search.set("jit_grant_id", options.jitGrantId);
     if (options.limit) search.set("limit", String(options.limit));
-    return this.get<AuditListResponse>(`/audit/events${search.size ? `?${search}` : ""}`, [200]);
+    const base = options.tenantId ? `/tenants/${encodeURIComponent(options.tenantId)}/audit/events` : "/audit/events";
+    return this.get<AuditListResponse>(`${base}${search.size ? `?${search}` : ""}`, [200]);
   }
 
   private async post<T>(path: string, payload: unknown, expectedStatuses: number[]): Promise<T> {

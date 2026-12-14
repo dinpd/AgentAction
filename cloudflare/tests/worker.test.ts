@@ -519,12 +519,12 @@ test("hosted idempotency replays completed refund result and denies changed retr
   assert.deepEqual(changed.body.findings, ["idempotencyKey was already used with different request digest"]);
   await ctx.flush();
 
-  const audit = await call(env, ctx, "GET", "/audit/events?approval_id=approval-refund-replay&limit=20");
+  const audit = await call(env, ctx, "GET", "/tenants/acme/audit/events?approval_id=approval-refund-replay&limit=20");
   const types = audit.body.events.map((event: Record<string, unknown>) => event.type);
   assert.ok(types.includes("agentid.provider.executed"));
   assert.ok(types.includes("agentid.provider.replayed"));
   assert.ok(types.includes("agentid.decision"));
-  const intentAudit = await call(env, ctx, "GET", "/audit/events?intent_id=intent-refund-replay&limit=30");
+  const intentAudit = await call(env, ctx, "GET", "/tenants/acme/audit/events?intent_id=intent-refund-replay&limit=30");
   const intentTypes = intentAudit.body.events.map((event: Record<string, unknown>) => event.type);
   assert.ok(intentTypes.includes("agentpass.intent.registered"));
   assert.ok(intentTypes.includes("agentpass.intent.observation.accepted"));
@@ -738,7 +738,7 @@ test("intent finalization freezes one canonical evidence snapshot and is idempot
   assert.deepEqual(store?.get(`intent-quality:job:${jobId}`), [intentId]);
 
   await ctx.flush();
-  const audit = await call(env, ctx, "GET", `/audit/events?intent_id=${intentId}&limit=50`);
+  const audit = await call(env, ctx, "GET", `/tenants/acme/audit/events?intent_id=${intentId}&limit=50`);
   const types = audit.body.events.map((event: Record<string, unknown>) => event.type);
   assert.ok(types.includes("agentpass.intent.evaluation.previewed"));
   assert.ok(types.includes("agentpass.intent.finalized"));
@@ -821,7 +821,7 @@ test("hosted decisions emit privacy-safe normalized decision bases", async () =>
   assert.ok(validateDecisionBasis(invalidReasoningField).includes("unsupported field: raw_prompt"));
 
   await ctx.flush();
-  const audit = await call(env, ctx, "GET", `/audit/events?intent_id=${intentId}&limit=20`);
+  const audit = await call(env, ctx, "GET", `/tenants/acme/audit/events?intent_id=${intentId}&limit=20`);
   const decisionAudit = audit.body.events.filter((event: any) => event.type === "agentid.decision");
   assert.equal(decisionAudit.length, 2);
   assert.equal(decisionAudit.every((event: any) => typeof event.payload.event.decision_basis_id === "string"), true);
@@ -1011,7 +1011,7 @@ test("versioned intent profiles freeze definitions and issue deterministic compa
   assert.equal(compatibleProfileBound.body.error_code, "profile_issuance_endpoint_required");
 
   await ctx.flush();
-  const audit = await call(env, ctx, "GET", "/audit/events?tenant_id=acme&limit=50");
+  const audit = await call(env, ctx, "GET", "/tenants/acme/audit/events?limit=50");
   const types = audit.body.events.map((event: Record<string, unknown>) => event.type);
   assert.ok(types.includes("agentpass.intent.profile.registered"));
   assert.ok(types.includes("agentpass.intent.profile.replayed"));
@@ -1920,7 +1920,7 @@ test("trusted OIDC observations fail closed and replay without duplicating evide
   assert.equal(unknownIntent.body.error_code, "observation_intent_not_registered");
 
   await ctx.flush();
-  const audit = await call(env, ctx, "GET", "/audit/events?intent_id=intent-oidc-observation&limit=50", undefined, headers);
+  const audit = await call(env, ctx, "GET", "/tenants/acme/audit/events?intent_id=intent-oidc-observation&limit=50", undefined, headers);
   const observationEvents = audit.body.events.filter((event: Record<string, unknown>) =>
     String(event.type).startsWith("agentpass.intent.observation."));
   const eventTypes = observationEvents.map((event: Record<string, unknown>) => event.type);
@@ -5506,19 +5506,428 @@ test("OIDC callers bound to one workspace only read that workspace's audit event
   }, secret);
   const headers = { authorization: `Bearer ${token}` };
 
+  // Workspace-bound callers use their tenant route; the unscoped route is the
+  // default workspace and is refused for a caller bound to a named workspace.
   const unscoped = await call(env, ctx, "GET", "/audit/events?limit=250", undefined, headers);
-  assert.equal(unscoped.status, 200);
-  assert.deepEqual(auditMarkers(unscoped), ["a-1"]);
-  const unscopedFiltered = await call(env, ctx, "GET", "/audit/events?intent_id=shared-intent", undefined, headers);
-  assert.deepEqual(auditMarkers(unscopedFiltered), ["a-1"]);
+  assert.equal(unscoped.status, 403);
+  assert.equal(unscoped.body.events, undefined);
   const ownTenant = await call(env, ctx, "GET", "/audit/events?tenant_id=ws-a", undefined, headers);
-  assert.deepEqual(auditMarkers(ownTenant), ["a-1"]);
+  assert.equal(ownTenant.status, 403);
   const otherTenant = await call(env, ctx, "GET", "/audit/events?tenant_id=ws-b", undefined, headers);
   assert.equal(otherTenant.status, 403);
   assert.equal(otherTenant.body.events, undefined);
+  const scopedFiltered = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?intent_id=shared-intent", undefined, headers);
+  assert.deepEqual(auditMarkers(scopedFiltered), ["a-1"]);
   const scoped = await call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, headers);
   assert.deepEqual(auditMarkers(scoped), ["a-1"]);
   const otherRoute = await call(env, ctx, "GET", "/tenants/ws-b/audit/events", undefined, headers);
   assert.equal(otherRoute.status, 403);
   assert.equal(otherRoute.body.events, undefined);
+});
+
+
+// ---------------------------------------------------------------------------
+// Workspace audit keys and the unscoped audit route
+// ---------------------------------------------------------------------------
+
+const AUDIT_KEY_PATTERN = /^aa_audit_[A-Za-z0-9_-]{43,}$/;
+
+function auditKeyEnvironment(): {
+  env: Record<string, unknown>;
+  namespace: MemoryNamespace;
+  manifests: MemoryManifests;
+  ctx: TestContext;
+} {
+  const namespace = new MemoryNamespace();
+  const manifests = new MemoryManifests();
+  for (const tenant of ["ws-a", "ws-b"]) manifests.values.set(tenant, JSON.stringify({ agent: { id: `${tenant}-agent` } }));
+  const env = {
+    JIT_GRANTS: namespace,
+    AGENTID_MANIFESTS: manifests,
+    AGENTID_API_KEY: "public-api-key",
+    AGENTID_INTERNAL_SERVICE_TOKEN: "console-service-secret",
+    AGENTID_AUDIT_WEBHOOK_TOKEN: "hook",
+  };
+  return { env, namespace, manifests, ctx: new TestContext() };
+}
+
+const adminHeaders = { authorization: "Bearer public-api-key" };
+
+async function createKey(
+  env: Record<string, unknown>,
+  ctx: TestContext,
+  tenant: string,
+  label = "ci export",
+  headers: Record<string, string> = adminHeaders,
+): Promise<{ key: string; keyId: string; body: any }> {
+  const created = await call(env, ctx, "POST", `/tenants/${tenant}/audit-keys`, { label }, headers);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  return { key: created.body.key, keyId: created.body.audit_key.key_id, body: created.body };
+}
+
+function bearer(key: string): Record<string, string> {
+  return { authorization: `Bearer ${key}` };
+}
+
+test("audit keys use a 256-bit base64url format and only the SHA-256 digest is stored", async () => {
+  const { env, namespace, ctx } = auditKeyEnvironment();
+  const first = await createKey(env, ctx, "ws-a");
+  const second = await createKey(env, ctx, "ws-a", "second");
+  assert.match(first.key, AUDIT_KEY_PATTERN);
+  assert.notEqual(first.key, second.key);
+  const random = first.key.slice("aa_audit_".length);
+  assert.equal(Buffer.from(random, "base64url").length, 32);
+  assert.equal(random.length, 43);
+  assert.notEqual(random.slice(0, 8), second.key.slice("aa_audit_".length, "aa_audit_".length + 8));
+
+  const metadata = first.body.audit_key;
+  assert.equal(metadata.tenant_id, "ws-a");
+  assert.equal(metadata.label, "ci export");
+  assert.equal(metadata.prefix, first.key.slice(0, "aa_audit_".length + 4));
+  assert.equal(metadata.status, "active");
+  assert.equal(metadata.last_used_at, null);
+  assert.equal(metadata.revoked_at, null);
+  assert.equal(metadata.created_by, "api_key");
+  assert.equal(metadata.key_sha256, undefined);
+  assert.equal(JSON.stringify(first.body.audit_key).includes(first.key), false);
+
+  // Nothing persisted anywhere (tenant store, directory index, audit store) holds the key.
+  const digest = createHash("sha256").update(first.key).digest("hex");
+  let storedDigest = false;
+  for (const [name, values] of namespace.stores) {
+    const serialized = JSON.stringify([...values.entries()]);
+    assert.equal(serialized.includes(first.key), false, `${name} stores the full key`);
+    assert.equal(serialized.includes(random), false, `${name} stores the key secret`);
+    if (serialized.includes(digest)) storedDigest = true;
+  }
+  assert.equal(storedDigest, true);
+
+  const listed = await call(env, ctx, "GET", "/tenants/ws-a/audit-keys", undefined, adminHeaders);
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.audit_keys.length, 2);
+  assert.equal(listed.body.active_limit, 10);
+  assert.equal(JSON.stringify(listed.body).includes(random), false);
+  assert.equal(JSON.stringify(listed.body).includes(digest), false);
+  const other = await call(env, ctx, "GET", "/tenants/ws-b/audit-keys", undefined, adminHeaders);
+  assert.deepEqual(other.body.audit_keys, []);
+});
+
+test("an audit key reads only its own workspace's audit events and is refused everywhere else", async () => {
+  const { env, ctx } = auditKeyEnvironment();
+  await seedAuditEvents(env, ctx);
+  const { key } = await createKey(env, ctx, "ws-a");
+  const headers = bearer(key);
+
+  const own = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?limit=250", undefined, headers);
+  assert.equal(own.status, 200);
+  assert.equal(own.body.auth.method, "audit_key");
+  assert.equal(own.body.auth.tenant_id, "ws-a");
+  assert.equal(JSON.stringify(own.body).includes(key), false);
+  assert.deepEqual(auditMarkers(own).filter((marker) => marker.startsWith("a-")), ["a-1"]);
+  assert.equal(own.body.events.every((event: any) => event.tenant_id === "ws-a"), true);
+  const filtered = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?intent_id=shared-intent", undefined, headers);
+  assert.deepEqual(auditMarkers(filtered), ["a-1"]);
+  const sameTenant = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?tenant_id=ws-a", undefined, headers);
+  assert.equal(sameTenant.status, 200);
+  const crossFilter = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?tenant_id=ws-b", undefined, headers);
+  assert.equal(crossFilter.status, 403);
+
+  const refused: Array<[string, string, Record<string, unknown> | undefined]> = [
+    ["GET", "/audit/events", undefined],
+    ["GET", "/audit/events?tenant_id=ws-a", undefined],
+    ["GET", "/tenants/ws-b/audit/events", undefined],
+    ["GET", "/tenants/ws-a/health", undefined],
+    ["GET", "/tenants/ws-a/policy", undefined],
+    ["GET", "/tenants/ws-a/activity/events", undefined],
+    ["GET", "/tenants/ws-a/approval-requests", undefined],
+    ["GET", "/tenants/ws-a/audit/events/extra", undefined],
+    ["POST", "/tenants/ws-a/audit/events", {}],
+    ["POST", "/tenants/ws-a/authorize", {}],
+    ["POST", "/tenants/ws-a/activity/batches", {}],
+    ["POST", "/tenants/ws-a/approval-requests", {}],
+    ["POST", "/audit/webhook/agentid", { type: "forged" }],
+    ["GET", "/tenants/ws-a/audit-keys", undefined],
+    ["POST", "/tenants/ws-a/audit-keys", { label: "escalate" }],
+    ["POST", "/tenants/ws-b/audit-keys", { label: "escalate" }],
+    ["POST", "/tenants/ws-a/audit-keys/anything/revoke", {}],
+    ["GET", "/control-plane/session", undefined],
+    ["GET", "/control-plane/tenants/ws-a/setup", undefined],
+  ];
+  for (const [method, path, body] of refused) {
+    const response = await call(env, ctx, method, path, body, headers);
+    assert.equal(response.status, 403, `${method} ${path}`);
+    assert.equal(response.body.events, undefined, `${method} ${path}`);
+  }
+  const forged = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?type=forged", undefined, headers);
+  assert.deepEqual(auditMarkers(forged), []);
+  // Nothing else changed: the webhook write was refused, not stored.
+  const afterWrites = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?limit=250", undefined, headers);
+  assert.equal(afterWrites.body.events.some((event: any) => event.type === "forged"), false);
+});
+
+test("unknown, malformed and revoked audit keys get 401 and revocation takes effect at once", async () => {
+  const { env, ctx } = auditKeyEnvironment();
+  const { key, keyId } = await createKey(env, ctx, "ws-a");
+  const sibling = await createKey(env, ctx, "ws-a", "sibling");
+  assert.equal((await call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, bearer(key))).status, 200);
+
+  const unknown = `aa_audit_${"A".repeat(43)}`;
+  for (const credential of [unknown, "aa_audit_short", `${key}x`, key.slice(0, -1)]) {
+    const response = await call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, bearer(credential));
+    assert.equal(response.status, 401, credential);
+    assert.equal(response.body.events, undefined);
+  }
+  assert.equal((await call(env, ctx, "POST", "/tenants/ws-a/authorize", {}, bearer(unknown))).status, 401);
+
+  const revoked = await call(env, ctx, "POST", `/tenants/ws-a/audit-keys/${keyId}/revoke`, {}, adminHeaders);
+  assert.equal(revoked.status, 200, JSON.stringify(revoked.body));
+  assert.equal(revoked.body.audit_key.status, "revoked");
+  assert.ok(revoked.body.audit_key.revoked_at);
+  const after = await call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, bearer(key));
+  assert.equal(after.status, 401);
+  assert.equal(after.body.events, undefined);
+  assert.equal((await call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, bearer(sibling.key))).status, 200);
+  assert.equal((await call(env, ctx, "GET", "/tenants/ws-a/audit-keys", undefined, adminHeaders)).body.active_count, 1);
+
+  const again = await call(env, ctx, "POST", `/tenants/ws-a/audit-keys/${keyId}/revoke`, {}, adminHeaders);
+  assert.equal(again.status, 200);
+  assert.equal(again.body.audit_key.already_revoked, true);
+  const missing = await call(env, ctx, "POST", "/tenants/ws-a/audit-keys/akey_missing/revoke", {}, adminHeaders);
+  assert.equal(missing.status, 404);
+  const crossWorkspace = await call(env, ctx, "POST", `/tenants/ws-b/audit-keys/${sibling.keyId}/revoke`, {}, adminHeaders);
+  assert.equal(crossWorkspace.status, 404);
+  assert.equal((await call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, bearer(sibling.key))).status, 200);
+});
+
+test("audit key management accepts only the gateway API key and the internal service token", async () => {
+  const { env, ctx } = auditKeyEnvironment();
+  const { keyId } = await createKey(env, ctx, "ws-a");
+  const internal = await call(env, ctx, "POST", "/tenants/ws-a/audit-keys", { label: "service" }, {
+    authorization: "Bearer console-service-secret",
+  });
+  assert.equal(internal.status, 201);
+  assert.equal(internal.body.audit_key.created_by, "internal_service");
+
+  assert.equal((await call(env, ctx, "POST", "/tenants/ws-a/audit-keys", { label: "anon" })).status, 401);
+  assert.equal((await call(env, ctx, "GET", "/tenants/ws-a/audit-keys", undefined, bearer("wrong"))).status, 401);
+  assert.equal((await call(env, ctx, "POST", "/tenants/ws-a/audit-keys", {}, adminHeaders)).status, 400);
+  assert.equal((await call(env, ctx, "POST", "/tenants/ws-a/audit-keys", { label: "x".repeat(81) }, adminHeaders)).status, 400);
+  assert.equal((await call(env, ctx, "POST", "/tenants/unregistered/audit-keys", { label: "x" }, adminHeaders)).status, 404);
+  assert.equal((await call(env, ctx, "POST", "/audit-keys", { label: "x" }, adminHeaders)).status, 400);
+
+  // Open mode (no gateway API key) is not an administrator.
+  const open = auditKeyEnvironment();
+  delete (open.env as Record<string, unknown>).AGENTID_API_KEY;
+  const openCreate = await call(open.env, open.ctx, "POST", "/tenants/ws-a/audit-keys", { label: "open" });
+  assert.equal(openCreate.status, 403);
+  assert.equal((await call(open.env, open.ctx, "GET", "/tenants/ws-a/audit-keys")).status, 403);
+  assert.equal((await call(open.env, open.ctx, "POST", `/tenants/ws-a/audit-keys/${keyId}/revoke`, {})).status, 403);
+
+  // Workspace-bound OIDC callers cannot manage keys, even for their own workspace.
+  const secret = "audit-key-oidc-secret";
+  const issuer = "https://identity.example.com";
+  const manifest = {
+    agent: { id: "ws-a-agent" },
+    oidc: {
+      enabled: true,
+      issuer,
+      audiences: ["agentpass-gateway"],
+      token_validation: "demo_hs256",
+      claim_mapping: { tenant_id: "tenant_id", agent_id: "agent_id" },
+    },
+  };
+  const oidcEnv = {
+    JIT_GRANTS: new MemoryNamespace(),
+    AGENTID_MANIFESTS: new MemoryManifests(),
+    AGENTID_DEMO_OIDC_SECRET: secret,
+    AGENTID_API_KEY: "public-api-key",
+  };
+  oidcEnv.AGENTID_MANIFESTS.values.set("ws-a", JSON.stringify(manifest));
+  const token = await signHs256Jwt({
+    iss: issuer,
+    aud: "agentpass-gateway",
+    sub: "observer",
+    tenant_id: "ws-a",
+    exp: Math.floor(Date.now() / 1_000) + 600,
+  }, secret);
+  const oidcHeaders = bearer(token);
+  const oidcCtx = new TestContext();
+  assert.equal((await call(oidcEnv, oidcCtx, "POST", "/tenants/ws-a/audit-keys", { label: "oidc" }, oidcHeaders)).status, 403);
+  assert.equal((await call(oidcEnv, oidcCtx, "GET", "/tenants/ws-a/audit-keys", undefined, oidcHeaders)).status, 403);
+  assert.equal((await call(oidcEnv, oidcCtx, "POST", `/tenants/ws-a/audit-keys/${keyId}/revoke`, {}, oidcHeaders)).status, 403);
+  // A key created by an administrator still works next to OIDC.
+  const adminCreated = await call(oidcEnv, oidcCtx, "POST", "/tenants/ws-a/audit-keys", { label: "admin" }, adminHeaders);
+  assert.equal(adminCreated.status, 201);
+  const viaKey = await call(oidcEnv, oidcCtx, "GET", "/tenants/ws-a/audit/events", undefined, bearer(adminCreated.body.key));
+  assert.equal(viaKey.status, 200);
+});
+
+test("a workspace holds at most ten active audit keys and revoking frees a slot", async () => {
+  const { env, ctx } = auditKeyEnvironment();
+  const created = [];
+  for (let index = 0; index < 10; index += 1) created.push(await createKey(env, ctx, "ws-a", `key ${index}`));
+  const overflow = await call(env, ctx, "POST", "/tenants/ws-a/audit-keys", { label: "eleventh" }, adminHeaders);
+  assert.equal(overflow.status, 409);
+  assert.equal(overflow.body.error_code, "audit_key_limit_reached");
+  assert.equal(overflow.body.key, undefined);
+  // The cap is per workspace.
+  assert.equal((await call(env, ctx, "POST", "/tenants/ws-b/audit-keys", { label: "other" }, adminHeaders)).status, 201);
+  assert.equal((await call(env, ctx, "POST", `/tenants/ws-a/audit-keys/${created[0].keyId}/revoke`, {}, adminHeaders)).status, 200);
+  assert.equal((await call(env, ctx, "POST", "/tenants/ws-a/audit-keys", { label: "replacement" }, adminHeaders)).status, 201);
+  const listed = await call(env, ctx, "GET", "/tenants/ws-a/audit-keys", undefined, adminHeaders);
+  assert.equal(listed.body.active_count, 10);
+  assert.equal(listed.body.audit_keys.length, 11);
+});
+
+test("creating and revoking an audit key emit audit events that never contain the secret", async () => {
+  const { env, ctx } = auditKeyEnvironment();
+  const { key, keyId } = await createKey(env, ctx, "ws-a", "audit export");
+  await call(env, ctx, "POST", `/tenants/ws-a/audit-keys/${keyId}/revoke`, {}, adminHeaders);
+  const events = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?limit=50", undefined, adminHeaders);
+  const types = events.body.events.map((event: any) => event.type).sort();
+  assert.deepEqual(types, ["agentaction.audit_key.created", "agentaction.audit_key.revoked"]);
+  const serialized = JSON.stringify(events.body);
+  assert.equal(serialized.includes(key), false);
+  assert.equal(serialized.includes(key.slice("aa_audit_".length)), false);
+  assert.equal(serialized.includes(createHash("sha256").update(key).digest("hex")), false);
+  for (const event of events.body.events) {
+    assert.equal(event.tenant_id, "ws-a");
+    assert.equal(event.payload.key_id, keyId);
+    assert.equal(event.payload.label, "audit export");
+    assert.equal(event.payload.prefix, key.slice(0, "aa_audit_".length + 4));
+  }
+  // The new events are scoped to their workspace.
+  const other = await call(env, ctx, "GET", "/tenants/ws-b/audit/events?limit=50", undefined, adminHeaders);
+  assert.deepEqual(other.body.events, []);
+});
+
+test("last_used_at is recorded on use and refreshed at most about hourly", async () => {
+  const { env, namespace, ctx } = auditKeyEnvironment();
+  const { key, keyId } = await createKey(env, ctx, "ws-a");
+  const read = () => call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, bearer(key));
+  const lastUsed = async () => {
+    const listed = await call(env, ctx, "GET", "/tenants/ws-a/audit-keys", undefined, adminHeaders);
+    return listed.body.audit_keys.find((entry: any) => entry.key_id === keyId).last_used_at as string | null;
+  };
+  assert.equal(await lastUsed(), null);
+  await read();
+  const first = await lastUsed();
+  assert.ok(first);
+  await read();
+  assert.equal(await lastUsed(), first);
+  const record = namespace.stores.get("ws-a")!.get(`audit-key:${keyId}`) as { last_used_at: string };
+  const stale = new Date(Date.now() - 2 * 60 * 60 * 1_000).toISOString();
+  record.last_used_at = stale;
+  await read();
+  const refreshed = await lastUsed();
+  assert.ok(refreshed && refreshed > stale);
+  assert.ok(Date.now() - Date.parse(refreshed) < 60_000);
+});
+
+test("control plane audit keys are owner-only and never expose the secret again", async () => {
+  const namespace = new MemoryNamespace();
+  const manifests = new MemoryManifests();
+  const env = {
+    JIT_GRANTS: namespace,
+    AGENTID_API_KEY: "public-api-key",
+    AGENTID_INTERNAL_SERVICE_TOKEN: "console-service-secret",
+    AGENTID_MANIFESTS: manifests,
+  };
+  const ctx = new TestContext();
+  const alice = controlHeaders("alice-subject", "alice@example.com");
+  const bob = controlHeaders("bob-subject", "bob@example.com");
+  const eve = controlHeaders("eve-subject", "eve@example.com");
+  const mallory = controlHeaders("mallory-subject", "mallory@example.com");
+  assert.equal((await call(env, ctx, "POST", "/control-plane/tenants", { tenant_id: "acme", display_name: "Acme" }, alice)).status, 201);
+  assert.equal((await call(env, ctx, "POST", "/control-plane/tenants", { tenant_id: "beta", display_name: "Beta" }, mallory)).status, 201);
+  for (const [headers, email, role] of [[bob, "bob@example.com", "viewer"], [eve, "eve@example.com", "operator"]] as const) {
+    const invitation = await call(env, ctx, "POST", "/control-plane/tenants/acme/invitations", { email, role }, alice);
+    const redeemed = await call(env, ctx, "POST", "/control-plane/invitations/redeem", {
+      invitation_id: invitation.body.invitation.invitation_id,
+    }, headers);
+    assert.equal(redeemed.status, 201);
+  }
+
+  const created = await call(env, ctx, "POST", "/control-plane/tenants/acme/audit-keys", { label: "SIEM export" }, alice);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.match(created.body.key, AUDIT_KEY_PATTERN);
+  assert.equal(created.body.audit_key.created_by, "alice-subject");
+  const keyId = created.body.audit_key.key_id;
+
+  for (const [headers, role] of [[bob, "viewer"], [eve, "operator"], [mallory, "outsider"]] as const) {
+    assert.equal((await call(env, ctx, "POST", "/control-plane/tenants/acme/audit-keys", { label: `${role} key` }, headers)).status, 403, role);
+    assert.equal((await call(env, ctx, "GET", "/control-plane/tenants/acme/audit-keys", undefined, headers)).status, 403, role);
+    assert.equal((await call(env, ctx, "POST", `/control-plane/tenants/acme/audit-keys/${keyId}/revoke`, {}, headers)).status, 403, role);
+  }
+  // A signed claim that grants only the operator role does not widen access.
+  const claimedOperator = controlHeaders("eve-subject", "eve@example.com", "acme", "operator");
+  assert.equal((await call(env, ctx, "POST", "/control-plane/tenants/acme/audit-keys", { label: "claim" }, claimedOperator)).status, 403);
+  // An owner of another workspace cannot reach this workspace's keys.
+  assert.equal((await call(env, ctx, "GET", "/control-plane/tenants/acme/audit-keys", undefined, mallory)).status, 403);
+
+  const listed = await call(env, ctx, "GET", "/control-plane/tenants/acme/audit-keys", undefined, alice);
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.audit_keys.length, 1);
+  assert.equal(JSON.stringify(listed.body).includes(created.body.key), false);
+  const ownerSetup = await call(env, ctx, "GET", "/control-plane/tenants/acme/setup", undefined, alice);
+  assert.equal(ownerSetup.body.audit_keys.length, 1);
+  assert.equal(ownerSetup.body.audit_key_limit, 10);
+  assert.equal(JSON.stringify(ownerSetup.body).includes(created.body.key), false);
+  for (const headers of [bob, eve]) {
+    const setup = await call(env, ctx, "GET", "/control-plane/tenants/acme/setup", undefined, headers);
+    assert.equal(setup.status, 200);
+    assert.equal(setup.body.audit_keys, undefined);
+    assert.equal(JSON.stringify(setup.body).includes("SIEM export"), false);
+  }
+
+  const works = await call(env, ctx, "GET", "/tenants/acme/audit/events", undefined, bearer(created.body.key));
+  assert.equal(works.status, 200);
+  const revoked = await call(env, ctx, "POST", `/control-plane/tenants/acme/audit-keys/${keyId}/revoke`, {}, alice);
+  assert.equal(revoked.status, 200);
+  assert.equal(revoked.body.audit_key.revoked_by, "alice-subject");
+  assert.equal((await call(env, ctx, "GET", "/tenants/acme/audit/events", undefined, bearer(created.body.key))).status, 401);
+  const events = await call(env, ctx, "GET", "/tenants/acme/audit/events?limit=50", undefined, adminHeaders);
+  const keyEvents = events.body.events.filter((event: any) => String(event.type).startsWith("agentaction.audit_key."));
+  assert.deepEqual(keyEvents.map((event: any) => event.type).sort(), ["agentaction.audit_key.created", "agentaction.audit_key.revoked"]);
+  assert.equal(JSON.stringify(events.body).includes(created.body.key), false);
+});
+
+test("the unscoped audit route reads only the default workspace for every credential", async () => {
+  for (const credential of ["public-api-key", "console-service-secret"]) {
+    const { env, ctx } = auditKeyEnvironment();
+    await seedAuditEvents(env, ctx);
+    const headers = bearer(credential);
+    const unscoped = await call(env, ctx, "GET", "/audit/events?limit=250", undefined, headers);
+    assert.equal(unscoped.status, 200);
+    assert.deepEqual(auditMarkers(unscoped), ["none-1", "null-1"]);
+    assert.equal(unscoped.body.tenant_id, null);
+    const filtered = await call(env, ctx, "GET", "/audit/events?intent_id=shared-intent", undefined, headers);
+    assert.deepEqual(auditMarkers(filtered), ["none-1", "null-1"]);
+    const onlyB = await call(env, ctx, "GET", "/audit/events?intent_id=only-b", undefined, headers);
+    assert.deepEqual(auditMarkers(onlyB), []);
+    for (const tenant of ["ws-a", "ws-b", "default", "unknown"]) {
+      const named = await call(env, ctx, "GET", `/audit/events?tenant_id=${tenant}`, undefined, headers);
+      assert.equal(named.status, 403, tenant);
+      assert.equal(named.body.events, undefined);
+    }
+    // Workspace routes still work for the credential.
+    assert.deepEqual(auditMarkers(await call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, headers)), ["a-1"]);
+    assert.deepEqual(auditMarkers(await call(env, ctx, "GET", "/tenants/ws-b/audit/events", undefined, headers)), ["b-1", "b-2"]);
+  }
+  // An unauthenticated single-workspace gateway keeps working for the default workspace only.
+  const open = { JIT_GRANTS: new MemoryNamespace(), AGENTID_AUDIT_WEBHOOK_TOKEN: "hook" };
+  const ctx = new TestContext();
+  await seedAuditEvents(open, ctx);
+  assert.deepEqual(auditMarkers(await call(open, ctx, "GET", "/audit/events?limit=250")), ["none-1", "null-1"]);
+  assert.equal((await call(open, ctx, "GET", "/audit/events?tenant_id=ws-a")).status, 403);
+});
+
+test("the built-in audit and approvals pages read workspace events through the tenant route", async () => {
+  for (const path of ["/audit", "/approvals"]) {
+    const response = await gateway.fetch(new Request(`https://gateway.example.com${path}`), { JIT_GRANTS: new MemoryNamespace() } as never, new TestContext() as never);
+    const page = await response.text();
+    assert.equal(response.status, 200);
+    assert.equal(page.includes("tenant_id"), false, `${path} must not pass tenant_id to the unscoped route`);
+    assert.match(page, /\/tenants\/" \+ encodeURIComponent/);
+  }
 });

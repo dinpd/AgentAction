@@ -190,6 +190,12 @@ const timeline = await agentaction.listAuditEvents({
 });
 ```
 
+`listAuditEvents` with a `tenantId` calls `GET /tenants/<tenantId>/audit/events`, so it returns only that
+workspace's events and works with a workspace audit key (`aa_audit_...`) as the client's token. Without
+`tenantId` it calls the unscoped `GET /audit/events`, which returns only the default workspace. Version
+0.2.0 changed this: 0.1.0 sent `tenant_id` as a query parameter to `/audit/events`, which gateway 0.61.0 now
+refuses with 403 for any named workspace.
+
 For hosted PII egress checks, include the exact data-flow context:
 
 ```ts

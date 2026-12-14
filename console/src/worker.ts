@@ -332,6 +332,21 @@ const SHELL_HTML = `<!doctype html>
               <div class="invitation-result" data-invitation-result hidden><strong>Invitation code (shown once)</strong><small data-invitation-delivery></small><code data-created-invitation-code></code><button class="text-button" type="button" data-copy-invitation>Copy code</button></div>
               <h4>Members and invitations</h4><ul class="member-list" data-member-list></ul>
             </section>
+            <section class="setup-card setup-wide" data-audit-keys-card hidden aria-labelledby="audit-keys-heading">
+              <p class="eyebrow">Audit access</p><h3 id="audit-keys-heading">Audit keys</h3>
+              <p class="eval-help">An audit key gives an external tool read-only access to this workspace's audit events, for example a log exporter. It cannot read any other workspace, change anything or manage keys. Only workspace owners can see, create or revoke audit keys.</p>
+              <section class="secret-panel" data-audit-key-secret hidden role="status" aria-labelledby="audit-key-secret-title">
+                <div><p class="eyebrow">Shown once</p><h4 id="audit-key-secret-title">Save this audit key now</h4><p>You won't see this again. AgentAction keeps only a one-way hash, so a lost key cannot be recovered: revoke it and create another.</p></div>
+                <div class="secret-value"><code data-audit-key-value></code><button class="text-button" type="button" data-copy-audit-key>Copy key</button></div>
+                <button class="text-button" type="button" data-dismiss-audit-key>I saved the key</button>
+              </section>
+              <div class="source-list" data-audit-key-list></div>
+              <form class="inline-setup-form" data-create-audit-key-form>
+                <label><span>Label</span><input data-audit-key-label required maxlength="80" placeholder="Log exporter" autocomplete="off"></label>
+                <button class="primary-button" type="submit" data-create-audit-key-button>Create audit key</button>
+                <small class="eval-help" data-audit-key-limit></small>
+              </form>
+            </section>
           </div>
         </section>
         <div class="setup-grid workspace-actions" data-setup-onboarding hidden>
@@ -1562,6 +1577,16 @@ export function consoleApp(runtime: ConsoleAppRuntime, catalog: { id: string; ve
   const invitationDelivery = required<HTMLElement>("[data-invitation-delivery]");
   const createdInvitationCode = required<HTMLElement>("[data-created-invitation-code]");
   const copyInvitation = required<HTMLButtonElement>("[data-copy-invitation]");
+  const auditKeysCard = required<HTMLElement>("[data-audit-keys-card]");
+  const auditKeyList = required<HTMLElement>("[data-audit-key-list]");
+  const auditKeySecret = required<HTMLElement>("[data-audit-key-secret]");
+  const auditKeyValue = required<HTMLElement>("[data-audit-key-value]");
+  const copyAuditKey = required<HTMLButtonElement>("[data-copy-audit-key]");
+  const dismissAuditKey = required<HTMLButtonElement>("[data-dismiss-audit-key]");
+  const createAuditKeyForm = required<HTMLFormElement>("[data-create-audit-key-form]");
+  const auditKeyLabel = required<HTMLInputElement>("[data-audit-key-label]");
+  const createAuditKeyButton = required<HTMLButtonElement>("[data-create-audit-key-button]");
+  const auditKeyLimit = required<HTMLElement>("[data-audit-key-limit]");
   const secretPanel = required<HTMLElement>("[data-secret-panel]");
   const sourceToken = required<HTMLElement>("[data-source-token]");
   const hermesEnvironment = required<HTMLElement>("[data-hermes-environment]");
@@ -2060,6 +2085,70 @@ export function consoleApp(runtime: ConsoleAppRuntime, catalog: { id: string; ve
     invitationResult.hidden = true;
   }
 
+  function clearAuditKeySecret(): void {
+    auditKeyValue.textContent = "";
+    auditKeySecret.hidden = true;
+  }
+
+  function renderAuditKeys(value: unknown, limitValue: unknown): void {
+    auditKeyList.replaceChildren();
+    const keys = Array.isArray(value) ? value.map(record) : [];
+    const limit = typeof limitValue === "number" && limitValue > 0 ? limitValue : 10;
+    const active = keys.filter((key) => !key.revoked_at).length;
+    auditKeyLimit.textContent = `${active} of ${limit} active keys used.`;
+    createAuditKeyButton.disabled = active >= limit;
+    if (keys.length === 0) {
+      auditKeyList.append(create("p", undefined, "No audit keys yet."));
+      return;
+    }
+    for (const key of keys) {
+      const keyId = safeText(key.key_id, "");
+      const revoked = Boolean(key.revoked_at) || key.status === "revoked";
+      const row = create("div", "source-row");
+      row.dataset.state = revoked ? "disabled" : "enabled";
+      row.dataset.auditKeyId = keyId;
+      const details = create("div", "source-details");
+      const heading = create("div", "source-heading");
+      const identity = create("div");
+      identity.append(create("small", "source-field-label", "Label"), create("strong", undefined, safeText(key.label, "Audit key")));
+      heading.append(identity, statusPill(revoked ? "Revoked" : "Active", revoked ? "disabled" : "enabled"));
+      const metadata = create("div", "source-metadata");
+      const field = (label: string, node: HTMLElement): HTMLElement => {
+        const wrapper = create("span");
+        wrapper.append(create("small", "source-field-label", label), node);
+        return wrapper;
+      };
+      metadata.append(
+        field("Key prefix", create("code", undefined, `${safeText(key.prefix, "aa_audit_")}…`)),
+        field("Created", create("strong", undefined, key.created_at ? formatTimestamp(key.created_at) : "Unknown")),
+        field("Last used", create("strong", undefined, key.last_used_at ? formatTimestamp(key.last_used_at) : "Never")),
+      );
+      if (revoked && key.revoked_at) metadata.append(field("Revoked", create("strong", undefined, formatTimestamp(key.revoked_at))));
+      details.append(heading, metadata);
+      if (revoked) details.append(create("small", "source-revoked", "Revoked · this key can no longer read audit events."));
+      row.append(details);
+      if (!revoked) {
+        const actions = create("div", "source-actions");
+        const revoke = create("button", "text-button", "Revoke") as HTMLButtonElement;
+        revoke.type = "button";
+        revoke.addEventListener("click", async () => {
+          const label = safeText(key.label, "this key");
+          const confirmed = doc.defaultView?.confirm
+            ? doc.defaultView.confirm(`Revoke audit key "${label}"? Tools using it lose access immediately. This cannot be undone.`)
+            : true;
+          if (!confirmed) return;
+          const result = await write(`/api/console/onboarding/tenants/${encodeURIComponent(tenantId)}/audit-keys/${encodeURIComponent(keyId)}/revoke`, "POST", {});
+          if (!result.response.ok) return setSetupMessage("error", "Audit key revocation failed", failureMessage(result.body, "The audit key could not be revoked."));
+          await loadSetup();
+          setSetupMessage("ready", "Audit key revoked", `${label} can no longer read this workspace's audit events.`);
+        });
+        actions.append(revoke);
+        row.append(actions);
+      }
+      auditKeyList.append(row);
+    }
+  }
+
   function renderIntegrationGuide(): void {
     const hermes = sourceIntegration.value === "hermes";
     integrationGuideTitle.textContent = hermes ? "Hermes Agent" : "Custom AgentAction source";
@@ -2292,10 +2381,16 @@ export function consoleApp(runtime: ConsoleAppRuntime, catalog: { id: string; ve
       ingestionDetail.textContent = "Connect an agent integration and send one action to verify the connection.";
     }
     accessTitle.textContent = activeRole[0].toUpperCase() + activeRole.slice(1);
-    accessDetail.textContent = activeRole === "owner" ? "Manage sources, invitations, and members." : activeRole === "operator" ? "Manage source credentials and inspect activity." : "Inspect workspace activity and setup health.";
+    accessDetail.textContent = activeRole === "owner" ? "Manage sources, invitations, members, and audit keys." : activeRole === "operator" ? "Manage source credentials and inspect activity." : "Inspect workspace activity and setup health.";
     const canManageSources = activeRole === "owner" || activeRole === "operator";
     createSourceForm.hidden = !canManageSources;
     inviteMembersCard.hidden = activeRole !== "owner";
+    auditKeysCard.hidden = activeRole !== "owner";
+    if (activeRole === "owner") renderAuditKeys(body.audit_keys, body.audit_key_limit);
+    else {
+      auditKeyList.replaceChildren();
+      clearAuditKeySecret();
+    }
     renderSources(body.sources, canManageSources);
     renderActivityAgentOptions(body.sources);
     renderMembers(body.members, body.invitations);
@@ -4685,6 +4780,7 @@ export function consoleApp(runtime: ConsoleAppRuntime, catalog: { id: string; ve
   tenantSelect.addEventListener("change", () => {
     clearOneTimeSecret();
     clearInvitationSecret();
+    clearAuditKeySecret();
     selectTenant(tenantSelect.value);
     if (activeView === "setup") void loadSetup();
     else if (activeView === "activity") void loadActivity("");
@@ -4756,6 +4852,28 @@ export function consoleApp(runtime: ConsoleAppRuntime, catalog: { id: string; ve
     setSetupMessage("ready", "Source created", "Save its token before leaving this page.");
     await loadSetup();
   });
+  createAuditKeyForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!tenantId || activeRole !== "owner") return;
+    const label = auditKeyLabel.value.trim();
+    if (!label) return;
+    createAuditKeyButton.disabled = true;
+    const result = await write(`/api/console/onboarding/tenants/${encodeURIComponent(tenantId)}/audit-keys`, "POST", { label });
+    if (!result.response.ok) {
+      createAuditKeyButton.disabled = false;
+      return setSetupMessage("error", "Audit key creation failed", failureMessage(result.body, "The audit key could not be created."));
+    }
+    const key = safeText(result.body.key, "");
+    auditKeyLabel.value = "";
+    await loadSetup();
+    if (key) {
+      auditKeyValue.textContent = key;
+      auditKeySecret.hidden = false;
+    }
+    setSetupMessage("ready", "Audit key created", "Copy the key now. It will not be shown again.");
+  });
+  copyAuditKey.addEventListener("click", () => { void copyText(auditKeyValue.textContent || "", copyAuditKey); });
+  dismissAuditKey.addEventListener("click", clearAuditKeySecret);
   createInviteForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const result = await write(`/api/console/onboarding/tenants/${encodeURIComponent(tenantId)}/invitations`, "POST", {
@@ -4930,6 +5048,10 @@ export default {
           throw new ConsoleError(404, "public_demo_route_not_found", "This route is not available in the public demo.");
         }
         const controlPath = parseOnboardingRoute(url, request.method);
+        if (/\/audit-keys(?:\/|$)/.test(controlPath) && identity.role && identity.role !== "owner") {
+          // A signed role claim below owner is refused here; directory memberships are checked by the gateway.
+          throw new ConsoleError(403, "audit_keys_owner_required", "Only workspace owners can manage audit keys.", "forbidden");
+        }
         return await callControlPlane(request, controlPath, identity, env);
       }
       if (url.pathname.startsWith("/api/console/tenants/")) {
@@ -5407,6 +5529,14 @@ function parseOnboardingRoute(url: URL, method: string): string {
   }
   if (method === "POST" && sameSegments(tail, ["eval-assignments"])) {
     return `/control-plane/tenants/${encodeURIComponent(tenantId)}/eval-assignments`;
+  }
+  // Audit keys are owner-only: the gateway checks the directory membership for every route.
+  if ((method === "GET" || method === "POST") && sameSegments(tail, ["audit-keys"])) {
+    return `/control-plane/tenants/${encodeURIComponent(tenantId)}/audit-keys`;
+  }
+  if (method === "POST" && tail[0] === "audit-keys" && tail.length === 3 && tail[2] === "revoke") {
+    validateResourceSegment(tail[1]);
+    return `/control-plane/tenants/${encodeURIComponent(tenantId)}/audit-keys/${encodeURIComponent(tail[1])}/revoke`;
   }
   if (method === "POST" && sameSegments(tail, ["sources"])) return `/control-plane/tenants/${encodeURIComponent(tenantId)}/sources`;
   if (tail[0] === "sources" && tail.length === 2 && method === "DELETE") {

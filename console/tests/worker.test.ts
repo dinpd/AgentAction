@@ -882,3 +882,106 @@ test('OAuth start and callback require current owner membership, bind trusted id
  }
  assert.equal((await worker.fetch(request('/api/agents/acme/oauth-complete',{method:'POST',headers:{origin:'https://console.agentaction.dev','content-type':'application/json','x-agentaction-request':'agent-builder'},body:'{}'}),env)).status,405);
 });
+
+test("forwards owner audit key management through the identity-bound control plane and never the gateway proxy", async () => {
+  const owner = { custom: { tenant_id: "tenant-alpha", tenant_role: "owner" } };
+  const calls: GatewayCall[] = [];
+  const env = baseEnv(calls, (request) => json(
+    request.method === "GET" ? { audit_keys: [] } : { ok: true },
+    request.method === "POST" && new URL(request.url).pathname.endsWith("/audit-keys") ? 201 : 200,
+  ));
+  const list = await worker.fetch(
+    accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys", {
+      headers: { "x-agentaction-console-role": "owner", authorization: "Bearer browser-token" },
+    }, owner),
+    env,
+  );
+  const create = await worker.fetch(
+    accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label: "Log exporter", tenant_id: "tenant-evil" }),
+    }, owner),
+    env,
+  );
+  const revoke = await worker.fetch(
+    accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys/akey_0123456789ab/revoke", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    }, owner),
+    env,
+  );
+  assert.deepEqual([list.status, create.status, revoke.status], [200, 201, 200]);
+  assert.deepEqual(calls.map((call) => [call.method, new URL(call.url).pathname]), [
+    ["GET", "/control-plane/tenants/tenant-alpha/audit-keys"],
+    ["POST", "/control-plane/tenants/tenant-alpha/audit-keys"],
+    ["POST", "/control-plane/tenants/tenant-alpha/audit-keys/akey_0123456789ab/revoke"],
+  ]);
+  for (const call of calls) {
+    assert.equal(call.headers.get("authorization"), "Bearer gateway-secret");
+    assert.equal(call.headers.get("x-agentaction-console-subject"), "operator-123");
+    assert.equal(call.headers.get("x-agentaction-console-role"), "owner");
+    assert.equal(call.headers.get("x-agentaction-console-tenant-id"), "tenant-alpha");
+  }
+
+  // Unsupported shapes never reach the gateway: queries, other verbs, nested paths.
+  const before = calls.length;
+  const rejected = await Promise.all([
+    worker.fetch(accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys?debug=1", {}, owner), env),
+    worker.fetch(accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys", { method: "DELETE" }, owner), env),
+    worker.fetch(accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys/akey_1", { method: "DELETE" }, owner), env),
+    worker.fetch(accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys/akey_1/revoke", {}, owner), env),
+    worker.fetch(accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys/a/b/revoke", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    }, owner), env),
+    worker.fetch(accessRequest("/api/console/tenants/tenant-alpha/audit-keys", {}, owner), env),
+    worker.fetch(accessRequest("/api/console/tenants/tenant-alpha/audit-keys", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label: "bypass" }),
+    }, owner), env),
+  ]);
+  assert.deepEqual(rejected.map((response) => response.status), [400, 404, 404, 404, 404, 404, 404]);
+  assert.equal(calls.length, before);
+});
+
+test("refuses audit key management for viewer and operator claims before calling the gateway", async () => {
+  for (const role of ["viewer", "operator"]) {
+    const calls: GatewayCall[] = [];
+    const env = baseEnv(calls);
+    const claims = { custom: { tenant_id: "tenant-alpha", tenant_role: role } };
+    const responses = await Promise.all([
+      worker.fetch(accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys", {}, claims), env),
+      worker.fetch(accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ label: "nope" }),
+      }, claims), env),
+      worker.fetch(accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys/akey_1/revoke", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }, claims), env),
+    ]);
+    assert.deepEqual(responses.map((response) => response.status), [403, 403, 403], role);
+    assert.equal((await responses[0].json() as any).error.code, "audit_keys_owner_required");
+    assert.equal(calls.length, 0, role);
+  }
+
+  // In directory mode the gateway membership decides; its refusal reaches the browser unchanged.
+  const calls: GatewayCall[] = [];
+  const denied = await worker.fetch(
+    accessRequest("/api/console/onboarding/tenants/tenant-alpha/audit-keys", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ label: "nope" }),
+    }, { custom: {} }),
+    baseEnv(calls, () => json({ error: "tenant membership does not permit this operation", error_code: "tenant_role_forbidden" }, 403)),
+  );
+  assert.equal(denied.status, 403);
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0].url).pathname, "/control-plane/tenants/tenant-alpha/audit-keys");
+});

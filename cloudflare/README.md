@@ -28,7 +28,7 @@ allow/deny/JIT decisions before tool execution:
 | `GET /intent-quality/jobs/:job_id` | Read one finalized job's immutable boundary, evaluation summaries, evidence counts, and allowlisted timeline |
 | `POST /tenants/<tenant-id>/activity/batches` | Ingest a privacy-safe observer batch using a tenant/source-scoped write-only credential |
 | `GET /tenants/<tenant-id>/activity/events` | Read tenant activity with bounded time, agent, event, tool, decision, execution, and intent-binding filters |
-| `/control-plane/*` | Private console-only tenant directory, invitation, setup, member, activity-source lifecycle, and eval configuration API |
+| `/control-plane/*` | Private console-only tenant directory, invitation, setup, member, activity-source lifecycle, audit key, and eval configuration API |
 | `POST /github-actions/dispatch` | Authorize and dispatch a scoped GitHub Actions workflow, then record the provider result |
 | `POST /approval-requests` | Create a durable approval request |
 | `GET /approval-requests?status=pending` | List the durable approval queue |
@@ -43,7 +43,11 @@ allow/deny/JIT decisions before tool execution:
 | `POST /tenants/<tenant-id>/jit-grants` | Issue a tenant-scoped JIT grant after approval checks |
 | `GET /audit` | Open the audit console UI |
 | `GET /approvals` | Open the approval and single-use execution console |
-| `GET /audit/events` | Read recent audit events with optional filters |
+| `GET /audit/events` | Read recent audit events of the default workspace (events without a tenant) with optional filters; a `tenant_id` naming any other workspace is refused with 403. Use `GET /tenants/<tenant-id>/audit/events` for a named workspace |
+| `GET /tenants/<tenant-id>/audit/events` | Read that workspace's recent audit events; also the only route a workspace audit key can call |
+| `POST /tenants/<tenant-id>/audit-keys` | Create a read-only workspace audit key (gateway API key or internal service credential only); the key is returned once |
+| `GET /tenants/<tenant-id>/audit-keys` | List audit key metadata (label, prefix, created, last used, status); never the key |
+| `POST /tenants/<tenant-id>/audit-keys/<key-id>/revoke` | Revoke an audit key immediately |
 | `POST /audit/webhook/agentid` | Receive AgentAction audit webhook events |
 
 Approval requests, JIT grants, and idempotent execution results are stored in a
@@ -146,6 +150,63 @@ npx wrangler secret put AGENTID_INTERNAL_SERVICE_TOKEN
 Do not reuse `AGENTID_API_KEY`, an activity source token, or an Access token for
 this service credential. The cleartext source and invitation secrets are never
 persisted by the control plane.
+
+## Workspace audit keys
+
+An audit key (`aa_audit_...`) lets an external tool, such as a log exporter or a
+SIEM, read one workspace's audit events without holding the gateway API key. It
+is read-only and bound to one workspace.
+
+**Scope.** An audit key authenticates only
+`GET /tenants/<its workspace>/audit/events`, with the same filters
+(`type`, `agent_id`, `intent_id`, `tool`, `approval_id`, `jit_grant_id`, `limit`).
+Every other request made with it gets `403`: another workspace's route, the
+unscoped `/audit/events`, any write, the audit-key management routes and every
+other endpoint. An unknown, malformed or revoked key gets `401`.
+
+**Format and storage.** A key is `aa_audit_` followed by 32 bytes of CSPRNG
+output, base64url-encoded (43 characters). The gateway stores only its SHA-256
+digest and metadata: key ID, workspace, label (up to 80 characters), a display
+prefix (`aa_audit_` plus the first 4 characters), creation time and creator,
+`last_used_at` (refreshed at most about once an hour to limit writes) and
+`revoked_at`. Records live in the workspace's own Durable Object (the same
+per-tenant store as approvals and grants). The tenant directory object keeps a
+digest-to-workspace index so a key alone selects the workspace that can verify
+and revoke it. The full key is returned once, in the create response, and is
+never logged, listed or written to an audit event.
+
+**Management.** Creating, listing and revoking keys is limited to the gateway
+`AGENTID_API_KEY` and the internal service credential. Audit keys, workspace
+OIDC tokens and an unauthenticated gateway cannot manage keys. A workspace can
+have at most 10 active keys (`409 audit_key_limit_reached`; revoke one to free a
+slot). Creating and revoking emit `agentaction.audit_key.created` and
+`agentaction.audit_key.revoked` audit events with the key ID, label and prefix,
+and no secret. Revocation takes effect on the next request.
+
+```bash
+# Create a key (the response contains the key once).
+curl -sS -X POST "https://<worker-host>/tenants/acme/audit-keys" \
+  -H "authorization: Bearer $AGENTID_API_KEY" \
+  -H "content-type: application/json" \
+  -d '{"label":"SIEM export"}'
+# => {"audit_key":{"key_id":"akey_...","prefix":"aa_audit_AbCd",...},"key":"aa_audit_..."}
+
+# Read the workspace's audit events with the key.
+curl -sS "https://<worker-host>/tenants/acme/audit/events?limit=100&type=agentid.decision" \
+  -H "authorization: Bearer $AUDIT_KEY"
+
+# List metadata, then revoke.
+curl -sS "https://<worker-host>/tenants/acme/audit-keys" -H "authorization: Bearer $AGENTID_API_KEY"
+curl -sS -X POST "https://<worker-host>/tenants/acme/audit-keys/akey_.../revoke" \
+  -H "authorization: Bearer $AGENTID_API_KEY"
+```
+
+Workspace owners manage the same keys from the console (see the console
+README); the console calls the private `/control-plane/tenants/<id>/audit-keys`
+routes, which check the signed-in owner's membership. The gateway keeps the most
+recent 250 audit events across all workspaces, so a key sees the recent events
+of its workspace within that window; export events continuously rather than
+relying on history.
 
 ## Versioned intent profiles
 
@@ -550,7 +611,10 @@ Open the console at:
 https://<worker-host>/audit
 ```
 
-The event API uses the same bearer token as the gateway API. The incoming
+The event API uses the same bearer token as the gateway API, or a workspace
+audit key on `/tenants/<tenant-id>/audit/events` (see Workspace audit keys). The
+`/audit` page has a **Workspace** field: leave it empty for the default
+workspace or enter a workspace ID to read `/tenants/<id>/audit/events`. The incoming
 webhook route uses `AGENTID_AUDIT_WEBHOOK_TOKEN` when the gateway API key is
 configured.
 

@@ -293,7 +293,8 @@ type StoredActivityEvent = { digest: string; event: ActivityEvent };
 
 type ToolEvent = Record<string, unknown>;
 type AuthContext = {
-  method: "api_key" | "internal_service" | "oidc" | "none";
+  method: "api_key" | "internal_service" | "oidc" | "audit_key" | "none";
+  key_id?: string;
   subject?: string;
   tenant_id?: string;
   user_id?: string;
@@ -302,6 +303,19 @@ type AuthContext = {
   issuer?: string;
 };
 type TenantRole = "owner" | "operator" | "viewer";
+type AuditKeyRecord = {
+  schema_version: "agentaction.audit-key.v1";
+  key_id: string;
+  tenant_id: string;
+  label: string;
+  prefix: string;
+  key_sha256: string;
+  created_at: string;
+  created_by: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  revoked_by: string | null;
+};
 type ControlIdentity = {
   subject: string;
   email?: string;
@@ -721,6 +735,25 @@ export default {
         return json(receiptPublicJwks(env));
       }
 
+      // An audit key is a read-only credential for one workspace's audit events. It
+      // is authenticated and scoped before any other route can see the request, so
+      // every other endpoint (writes, management, webhooks, control plane) refuses
+      // it with 403 and an unknown or revoked key never reaches another handler.
+      let auditKeyContext: AuthContext | undefined;
+      if (hasAuditKeyCredential(request)) {
+        const keyed = await authenticateAuditKey(request, env);
+        if (!keyed.ok) return json({ error: keyed.error }, keyed.status);
+        const mayRead = request.method === "GET" && route.endpoint === "audit" && route.resourceId === "events" &&
+          !route.action && route.tenantId === keyed.context.tenant_id;
+        if (!mayRead) {
+          return json({
+            error: "audit keys can only read GET /tenants/<workspace>/audit/events for their own workspace",
+            error_code: "audit_key_scope",
+          }, 403);
+        }
+        auditKeyContext = keyed.context;
+      }
+
       if (request.method === "POST" && route.endpoint === "audit" && route.resourceId === "webhook" && route.action === "agentid") {
         const inbound = authenticateAuditWebhook(request, env);
         if (!inbound.ok) return json({ error: inbound.error }, inbound.status);
@@ -799,7 +832,9 @@ export default {
         );
         return json(await stored.json(), stored.status);
       }
-      const authentication = await authenticate(request, env, manifest, route.tenantId, route.endpoint);
+      const authentication: Awaited<ReturnType<typeof authenticate>> = auditKeyContext
+        ? { ok: true, context: auditKeyContext }
+        : await authenticate(request, env, manifest, route.tenantId, route.endpoint);
       const isObservationIngestion = request.method === "POST" &&
         route.endpoint === "intent-contracts" && Boolean(route.resourceId) && route.action === "observations";
       if (!authentication.ok && !isObservationIngestion) {
@@ -821,24 +856,40 @@ export default {
         return text(generateOpaPolicy(manifest));
       }
 
+      if (route.endpoint === "audit-keys") {
+        return await handleAuditKeyManagement(request, env, route, auth.context);
+      }
+
       if (request.method === "GET" && route.endpoint === "audit" && route.resourceId === "events") {
         // Audit events live in one shared store, so the workspace filter must come
         // from the authorized scope, never from the caller's query. A tenant route
-        // scopes every credential to that tenant. An OIDC token with a tenant claim
-        // is bound to that tenant even on the unscoped route (for OIDC,
-        // context.tenant_id is only set without a route from the token claim).
-        // Unscoped reads by the global API key, internal service token or open mode
-        // are unchanged: those callers can already read any tenant by route, so this
-        // grants nothing new. 0.61.0 will remove cross-tenant reads from that route.
-        const scopeTenant = route.tenantId ??
-          (auth.context.method === "oidc" ? auth.context.tenant_id ?? null : null);
+        // scopes every credential to that tenant. The unscoped route reads only the
+        // default workspace (records without a tenant_id) for every credential, so
+        // it can never return another workspace's events; workspace-bound OIDC
+        // callers must use their tenant route.
         const search = new URLSearchParams(url.searchParams);
-        if (scopeTenant) {
+        if (route.tenantId) {
           const requested = url.searchParams.get("tenant_id");
-          if (requested !== null && requested !== scopeTenant) {
+          if (requested !== null && requested !== route.tenantId) {
             return json({ error: "tenant_id does not match the authorized workspace" }, 403);
           }
-          search.set("tenant_id", scopeTenant);
+          search.set("tenant_id", route.tenantId);
+          search.delete("default_workspace");
+        } else {
+          if (auth.context.method === "oidc" && auth.context.tenant_id) {
+            return json({
+              error: "workspace-bound credentials must read /tenants/<workspace>/audit/events",
+              error_code: "audit_unscoped_workspace_bound",
+            }, 403);
+          }
+          if (url.searchParams.get("tenant_id")) {
+            return json({
+              error: "/audit/events reads only the default workspace; use /tenants/<workspace>/audit/events for a named workspace",
+              error_code: "audit_unscoped_tenant_forbidden",
+            }, 403);
+          }
+          search.delete("tenant_id");
+          search.set("default_workspace", "1");
         }
         const stored = await auditStore(env).fetch(new Request(`https://agentid.local/audit-events?${search.toString()}`));
         const body = await stored.json() as Record<string, unknown>;
@@ -1657,6 +1708,10 @@ export class AgentIdJitGrants {
       return this.directoryRequest(request.method, url.pathname, recordValue(payload));
     }
 
+    if (url.pathname.startsWith("/audit-keys")) {
+      return this.auditKeyRequest(request.method, url.pathname, recordValue(payload));
+    }
+
     if (request.method === "POST" && url.pathname === "/grants") {
       const grant = payload as Grant;
       await this.state.storage.put(grant.jit_grant_id, grant);
@@ -1684,11 +1739,13 @@ export class AgentIdJitGrants {
         approval_id: url.searchParams.get("approval_id") || "",
         jit_grant_id: url.searchParams.get("jit_grant_id") || "",
       };
+      const defaultWorkspaceOnly = url.searchParams.get("default_workspace") === "1";
       const index = await this.state.storage.get<string[]>("audit:index") || [];
       const events: AuditRecord[] = [];
       for (const id of index) {
         const record = await this.state.storage.get<AuditRecord>(`audit:${id}`);
         if (!record || !auditMatches(record, filters)) continue;
+        if (defaultWorkspaceOnly && stringValue(record.tenant_id)) continue;
         events.push(record);
         if (events.length >= limit) break;
       }
@@ -2422,7 +2479,106 @@ export class AgentIdJitGrants {
       || this.state.storage.get<EvalDefinition>(`eval:${key}`);
   }
 
+  async auditKeyRequest(method: string, pathname: string, payload: Record<string, unknown>): Promise<Response> {
+    const keyPrefix = "audit-key:";
+    const loadAll = async (): Promise<AuditKeyRecord[]> => [
+      ...(await this.state.storage.list<AuditKeyRecord>({ prefix: keyPrefix })).values(),
+    ];
+    if (method === "GET" && pathname === "/audit-keys") {
+      const records = (await loadAll()).sort((left, right) => right.created_at.localeCompare(left.created_at));
+      return json({
+        audit_keys: records.map(publicAuditKey),
+        active_count: records.filter((record) => !record.revoked_at).length,
+        active_limit: AUDIT_KEY_ACTIVE_LIMIT,
+      });
+    }
+    if (method === "POST" && pathname === "/audit-keys/create") {
+      const records = await loadAll();
+      if (records.filter((record) => !record.revoked_at).length >= AUDIT_KEY_ACTIVE_LIMIT) {
+        return json({
+          error: `a workspace can have at most ${AUDIT_KEY_ACTIVE_LIMIT} active audit keys; revoke one first`,
+          error_code: "audit_key_limit_reached",
+          active_limit: AUDIT_KEY_ACTIVE_LIMIT,
+        }, 409);
+      }
+      const record: AuditKeyRecord = {
+        schema_version: "agentaction.audit-key.v1",
+        key_id: stringValue(payload.key_id),
+        tenant_id: stringValue(payload.tenant_id),
+        label: stringValue(payload.label),
+        prefix: stringValue(payload.prefix),
+        key_sha256: stringValue(payload.key_sha256),
+        created_at: new Date().toISOString(),
+        created_by: optionalString(payload.created_by) ?? null,
+        last_used_at: null,
+        revoked_at: null,
+        revoked_by: null,
+      };
+      await this.state.storage.put(`${keyPrefix}${record.key_id}`, record);
+      await this.state.storage.put(`audit-key-hash:${record.key_sha256}`, record.key_id);
+      return json(publicAuditKey(record), 201);
+    }
+    if (method === "POST" && pathname === "/audit-keys/revoke") {
+      const keyId = stringValue(payload.key_id);
+      const record = await this.state.storage.get<AuditKeyRecord>(`${keyPrefix}${keyId}`);
+      if (!record) return json({ error: "audit key not found", error_code: "audit_key_not_found" }, 404);
+      if (record.revoked_at) return json({ ...publicAuditKey(record), already_revoked: true });
+      const revoked: AuditKeyRecord = {
+        ...record,
+        revoked_at: new Date().toISOString(),
+        revoked_by: optionalString(payload.revoked_by) ?? null,
+      };
+      await this.state.storage.put(`${keyPrefix}${keyId}`, revoked);
+      return json({ ...publicAuditKey(revoked), already_revoked: false });
+    }
+    if (method === "POST" && pathname === "/audit-keys/discard") {
+      const keyId = stringValue(payload.key_id);
+      const record = await this.state.storage.get<AuditKeyRecord>(`${keyPrefix}${keyId}`);
+      if (record) {
+        await this.state.storage.delete(`${keyPrefix}${keyId}`);
+        await this.state.storage.delete(`audit-key-hash:${record.key_sha256}`);
+      }
+      return json({ ok: true });
+    }
+    if (method === "POST" && pathname === "/audit-keys/verify") {
+      const digest = stringValue(payload.key_sha256);
+      const keyId = await this.state.storage.get<string>(`audit-key-hash:${digest}`);
+      const record = keyId ? await this.state.storage.get<AuditKeyRecord>(`${keyPrefix}${keyId}`) : undefined;
+      if (!record || !constantTimeEqual(record.key_sha256, digest) || record.revoked_at) {
+        return json({ error: "unauthorized" }, 401);
+      }
+      // Throttle last_used_at writes to about one per hour per key.
+      const lastUsed = record.last_used_at ? Date.parse(record.last_used_at) : 0;
+      if (!Number.isFinite(lastUsed) || Date.now() - lastUsed >= AUDIT_KEY_LAST_USED_INTERVAL_MS) {
+        record.last_used_at = new Date().toISOString();
+        await this.state.storage.put(`${keyPrefix}${record.key_id}`, record);
+      }
+      return json({ key_id: record.key_id, tenant_id: record.tenant_id, label: record.label });
+    }
+    return json({ error: "not found" }, 404);
+  }
+
   async directoryRequest(method: string, pathname: string, payload: Record<string, unknown>): Promise<Response> {
+    // Maps an audit key's SHA-256 digest to its workspace so the key alone can
+    // select the workspace store that holds (and can revoke) the credential.
+    if (method === "POST" && pathname.startsWith("/directory/audit-key-index/")) {
+      const digest = stringValue(payload.key_sha256);
+      if (!/^[a-f0-9]{64}$/.test(digest)) return json({ error: "key digest is invalid" }, 400);
+      const storageKey = `audit-key-index:${digest}`;
+      if (pathname === "/directory/audit-key-index/put") {
+        await this.state.storage.put(storageKey, directoryId(payload.tenant_id, "tenant_id"));
+        return json({ ok: true }, 201);
+      }
+      if (pathname === "/directory/audit-key-index/lookup") {
+        const tenantId = await this.state.storage.get<string>(storageKey);
+        return tenantId ? json({ tenant_id: tenantId }) : json({ error: "not found" }, 404);
+      }
+      if (pathname === "/directory/audit-key-index/remove") {
+        await this.state.storage.delete(storageKey);
+        return json({ ok: true });
+      }
+    }
+
     if (method === "POST" && pathname === "/directory/session") {
       const identity = directoryIdentity(payload.identity);
       const workspaceMode = await this.directoryWorkspaceMode(identity);
@@ -4682,7 +4838,10 @@ async function handleControlPlane(request: Request, env: Env, identity: ControlI
     const latest = Array.isArray(pageBody.events) ? pageBody.events[0] : undefined;
     let members: unknown[] = [];
     let invitations: unknown[] = [];
+    let auditKeys: unknown[] = [];
     if (membership.role === "owner") {
+      const keysResponse = await tenantStoreFor(env, tenantId).fetch(new Request("https://agentid.local/audit-keys"));
+      if (keysResponse.ok) auditKeys = (await keysResponse.json() as { audit_keys?: unknown[] }).audit_keys || [];
       const [membersResponse, invitationsResponse] = await Promise.all([
         directory.fetch(directoryRequest(`/directory/tenants/${encodeURIComponent(tenantId)}/members`, { identity })),
         directory.fetch(directoryRequest(`/directory/tenants/${encodeURIComponent(tenantId)}/invitations/list`, { identity })),
@@ -4697,6 +4856,7 @@ async function handleControlPlane(request: Request, env: Env, identity: ControlI
       sources: Object.entries(sources).map(([sourceId, source]) => publicActivitySource(sourceId, source)),
       members,
       invitations,
+      ...(membership.role === "owner" ? { audit_keys: auditKeys, audit_key_limit: AUDIT_KEY_ACTIVE_LIMIT } : {}),
       ingestion: {
         observed: Boolean(latest),
         last_observed_at: latest?.observed_at || null,
@@ -4806,6 +4966,24 @@ async function handleControlPlane(request: Request, env: Env, identity: ControlI
       }),
     }));
     return json(await created.json(), created.status);
+  }
+
+  if (suffix === "audit-keys" && (request.method === "GET" || request.method === "POST")) {
+    // Workspace owners manage audit keys; the key list is owner-only like members.
+    const checked = await authorizeControlTenant(directory, identity, tenantId, "owner");
+    if (!checked.ok) return json(await checked.json(), checked.status);
+    await requiredTenantManifest(env, tenantId);
+    if (request.method === "GET") return await listAuditKeys(env, tenantId);
+    const input = await readControlJson(request);
+    return await createAuditKey(env, tenantId, input.label, identity.subject, "console");
+  }
+
+  const auditKeyMatch = suffix.match(/^audit-keys\/([^/]+)\/revoke$/);
+  if (auditKeyMatch && request.method === "POST") {
+    const checked = await authorizeControlTenant(directory, identity, tenantId, "owner");
+    if (!checked.ok) return json(await checked.json(), checked.status);
+    await requiredTenantManifest(env, tenantId);
+    return await revokeAuditKey(env, tenantId, decodeURIComponent(auditKeyMatch[1]), identity.subject, "console");
   }
 
   if (request.method === "POST" && suffix === "sources") {
@@ -5230,6 +5408,170 @@ function randomSecret(prefix: string): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const encoded = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return `${prefix}_${encoded}`;
+}
+
+const AUDIT_KEY_PREFIX = "aa_audit_";
+const AUDIT_KEY_ACTIVE_LIMIT = 10;
+const AUDIT_KEY_LAST_USED_INTERVAL_MS = 60 * 60 * 1_000;
+
+function publicAuditKey(record: AuditKeyRecord): Record<string, unknown> {
+  return {
+    schema_version: record.schema_version,
+    key_id: record.key_id,
+    tenant_id: record.tenant_id,
+    label: record.label,
+    prefix: record.prefix,
+    created_at: record.created_at,
+    created_by: record.created_by,
+    last_used_at: record.last_used_at,
+    revoked_at: record.revoked_at,
+    revoked_by: record.revoked_by,
+    status: record.revoked_at ? "revoked" : "active",
+  };
+}
+
+// 32 bytes (256 bits) of CSPRNG output, base64url-encoded without padding.
+function generateAuditKey(): string {
+  return randomSecret(AUDIT_KEY_PREFIX.slice(0, -1));
+}
+
+function hasAuditKeyCredential(request: Request): boolean {
+  return (request.headers.get("authorization") || "").startsWith(`Bearer ${AUDIT_KEY_PREFIX}`);
+}
+
+async function authenticateAuditKey(
+  request: Request,
+  env: Env,
+): Promise<{ ok: true; context: AuthContext & { tenant_id: string } } | { ok: false; status: number; error: string }> {
+  const token = (request.headers.get("authorization") || "").slice("Bearer ".length);
+  const unauthorized = { ok: false as const, status: 401, error: "unauthorized" };
+  if (!/^aa_audit_[A-Za-z0-9_-]{43,512}$/.test(token)) return unauthorized;
+  const digest = await sha256Hex(token);
+  const located = await tenantDirectoryStore(env).fetch(directoryRequest("/directory/audit-key-index/lookup", { key_sha256: digest }));
+  if (!located.ok) return unauthorized;
+  const tenantId = stringValue((await located.json() as Record<string, unknown>).tenant_id);
+  if (!tenantId) return unauthorized;
+  const verified = await env.JIT_GRANTS.get(env.JIT_GRANTS.idFromName(tenantId)).fetch(
+    directoryRequest("/audit-keys/verify", { key_sha256: digest }),
+  );
+  if (!verified.ok) return unauthorized;
+  const record = await verified.json() as { key_id: string; tenant_id: string };
+  if (record.tenant_id !== tenantId) return unauthorized;
+  return { ok: true, context: { method: "audit_key", tenant_id: tenantId, key_id: record.key_id } };
+}
+
+async function handleAuditKeyManagement(
+  request: Request,
+  env: Env,
+  route: Route,
+  auth: AuthContext,
+): Promise<Response> {
+  if (auth.method !== "api_key" && auth.method !== "internal_service") {
+    return json({
+      error: "audit key management requires the gateway API key or the internal service credential",
+      error_code: "audit_key_management_forbidden",
+    }, 403);
+  }
+  if (!route.tenantId) return json({ error: "audit keys belong to a workspace route" }, 400);
+  await requiredTenantManifest(env, route.tenantId);
+  const actor = auth.method === "internal_service" ? "internal_service" : "api_key";
+  if (request.method === "GET" && !route.resourceId) {
+    return await listAuditKeys(env, route.tenantId);
+  }
+  if (request.method === "POST" && !route.resourceId) {
+    const input = await readJson(request);
+    return await createAuditKey(env, route.tenantId, input.label, actor, actor);
+  }
+  if (request.method === "POST" && route.resourceId && route.action === "revoke") {
+    return await revokeAuditKey(env, route.tenantId, route.resourceId, actor, actor);
+  }
+  return json({ error: "not found" }, 404);
+}
+
+function tenantStoreFor(env: Env, tenantId: string) {
+  return env.JIT_GRANTS.get(env.JIT_GRANTS.idFromName(tenantId));
+}
+
+async function listAuditKeys(env: Env, tenantId: string): Promise<Response> {
+  const stored = await tenantStoreFor(env, tenantId).fetch(new Request("https://agentid.local/audit-keys"));
+  const body = await stored.json() as Record<string, unknown>;
+  return json({ schema_version: "agentaction.audit-key-list.v1", tenant_id: tenantId, ...body }, stored.status);
+}
+
+// Returns the full key exactly once. Only its SHA-256 digest is stored, and the
+// audit event for the creation carries the label, display prefix and key ID only.
+async function createAuditKey(
+  env: Env,
+  tenantId: string,
+  labelInput: unknown,
+  createdBy: string,
+  actorMethod: string,
+): Promise<Response> {
+  const label = directoryLabel(labelInput, "label", 80);
+  const key = generateAuditKey();
+  const keyId = randomIdentifier("akey");
+  const digest = await sha256Hex(key);
+  const store = tenantStoreFor(env, tenantId);
+  const created = await store.fetch(directoryRequest("/audit-keys/create", {
+    key_id: keyId,
+    tenant_id: tenantId,
+    label,
+    prefix: key.slice(0, AUDIT_KEY_PREFIX.length + 4),
+    key_sha256: digest,
+    created_by: createdBy,
+  }));
+  if (!created.ok) return json(await created.json(), created.status);
+  const record = await created.json() as Record<string, unknown>;
+  const indexed = await tenantDirectoryStore(env).fetch(
+    directoryRequest("/directory/audit-key-index/put", { key_sha256: digest, tenant_id: tenantId }),
+  );
+  if (!indexed.ok) {
+    await store.fetch(directoryRequest("/audit-keys/discard", { key_id: keyId }));
+    return json({ error: "audit key could not be provisioned" }, 503);
+  }
+  await emitAudit(env, {
+    type: "agentaction.audit_key.created",
+    tenant_id: tenantId,
+    key_id: keyId,
+    label,
+    prefix: record.prefix,
+    actor: createdBy,
+    auth: { method: actorMethod },
+  });
+  return json({
+    schema_version: "agentaction.audit-key-created.v1",
+    tenant_id: tenantId,
+    audit_key: record,
+    key,
+    note: "Store this key now. It is shown once and only its SHA-256 digest is kept.",
+  }, 201);
+}
+
+async function revokeAuditKey(
+  env: Env,
+  tenantId: string,
+  keyId: string,
+  revokedBy: string,
+  actorMethod: string,
+): Promise<Response> {
+  const revoked = await tenantStoreFor(env, tenantId).fetch(directoryRequest("/audit-keys/revoke", {
+    key_id: keyId,
+    revoked_by: revokedBy,
+  }));
+  const body = await revoked.json() as Record<string, unknown>;
+  if (!revoked.ok) return json(body, revoked.status);
+  if (body.already_revoked !== true) {
+    await emitAudit(env, {
+      type: "agentaction.audit_key.revoked",
+      tenant_id: tenantId,
+      key_id: keyId,
+      label: body.label,
+      prefix: body.prefix,
+      actor: revokedBy,
+      auth: { method: actorMethod },
+    });
+  }
+  return json({ schema_version: "agentaction.audit-key-revoked.v1", tenant_id: tenantId, audit_key: body });
 }
 
 function authorizationStore(env: Env, tenantId: string | null, manifest: AgentIdManifest) {
@@ -9641,8 +9983,7 @@ const APPROVALS_UI_HTML = `<!doctype html>
       if (!liveMode || !approval) return;
       try {
         const query = new URLSearchParams({ approval_id: approval.approval_id, limit: "30" });
-        if (tenant.value) query.set("tenant_id", tenant.value);
-        const body = await api("/audit/events?" + query.toString(), "GET");
+        const body = await api(apiBase() + "/audit/events?" + query.toString(), "GET");
         document.getElementById("timeline").innerHTML = (body.events || []).map((event) => {
           const summary = event.payload?.decision_summary || event.payload?.decision_reason || event.payload?.error || event.type;
           return '<div class="timeline-event"><strong>' + esc(event.type) + '</strong><span>' + esc(summary) + '</span><span>' + esc(event.received_at) + '</span></div>';
@@ -9743,7 +10084,7 @@ const AUDIT_UI_HTML = `<!doctype html>
     header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 24px; border-bottom: 1px solid #d9dee3; background: #fff; }
     h1 { margin: 0; font-size: 18px; font-weight: 650; }
     main { padding: 18px 24px 28px; }
-    .toolbar { display: grid; grid-template-columns: 1.4fr repeat(5, minmax(120px, 1fr)) auto; gap: 8px; align-items: end; margin-bottom: 14px; }
+    .toolbar { display: grid; grid-template-columns: 1.4fr repeat(6, minmax(120px, 1fr)) auto; gap: 8px; align-items: end; margin-bottom: 14px; }
     label { display: grid; gap: 4px; font-size: 11px; font-weight: 650; color: #53606b; text-transform: uppercase; }
     input, select, button { height: 34px; border: 1px solid #c7ced6; border-radius: 6px; background: #fff; color: #182026; font: inherit; font-size: 13px; padding: 0 10px; }
     button { cursor: pointer; font-weight: 650; background: #1f6feb; border-color: #1f6feb; color: #fff; }
@@ -9769,7 +10110,8 @@ const AUDIT_UI_HTML = `<!doctype html>
   </header>
   <main>
     <section class="toolbar">
-      <label>API Key <input id="token" type="password" autocomplete="off" placeholder="Bearer token"></label>
+      <label>API Key <input id="token" type="password" autocomplete="off" placeholder="Bearer token or audit key"></label>
+      <label>Workspace <input id="tenant" placeholder="default workspace"></label>
       <label>Type <select id="type"><option value="">All</option><option>agentid.decision</option><option>agentid.approval.created</option><option>agentid.approval.decided</option><option>agentid.jit.denied</option><option>agentid.jit.issued</option><option>agentid.provider.executed</option><option>agentid.provider.replayed</option></select></label>
       <label>Agent <input id="agent_id" placeholder="agent id"></label>
       <label>Tool <input id="tool" placeholder="tool"></label>
@@ -9787,7 +10129,7 @@ const AUDIT_UI_HTML = `<!doctype html>
     <pre id="json"></pre>
   </dialog>
   <script>
-    const ids = ["token", "type", "agent_id", "tool", "approval_id", "jit_grant_id"];
+    const ids = ["token", "tenant", "type", "agent_id", "tool", "approval_id", "jit_grant_id"];
     const el = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
     const rows = document.getElementById("rows");
     const status = document.getElementById("status");
@@ -9799,10 +10141,12 @@ const AUDIT_UI_HTML = `<!doctype html>
     async function load() {
       sessionStorage.setItem("agentid.audit.token", el.token.value);
       const params = new URLSearchParams({ limit: "100" });
-      for (const id of ids.slice(1)) if (el[id].value) params.set(id, el[id].value);
+      for (const id of ids.slice(2)) if (el[id].value) params.set(id, el[id].value);
       status.textContent = "Loading";
       rows.innerHTML = "";
-      const response = await fetch("/audit/events?" + params.toString(), {
+      const workspace = el.tenant.value.trim();
+      const path = workspace ? "/tenants/" + encodeURIComponent(workspace) + "/audit/events" : "/audit/events";
+      const response = await fetch(path + "?" + params.toString(), {
         headers: el.token.value ? { authorization: "Bearer " + el.token.value } : {},
       });
       const body = await response.json();

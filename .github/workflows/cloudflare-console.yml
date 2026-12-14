@@ -136,6 +136,11 @@ jobs:
         env:
           PLAYWRIGHT_MODULE: /tmp/agentaction-oauth-browser/node_modules/playwright/index.mjs
 
+      - name: Verify workspace audit keys are shown once, listed safely and revoked after confirmation
+        run: node --experimental-strip-types tests/audit-keys-browser.mts
+        env:
+          PLAYWRIGHT_MODULE: /tmp/agentaction-oauth-browser/node_modules/playwright/index.mjs
+
       - name: Verify guided Create from an empty draft to an approved first trial
         run: node --experimental-strip-types tests/guided-create-browser.mts
         env:
