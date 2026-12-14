@@ -1,8 +1,8 @@
 # AgentAction
 
-[![MCP Registry](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fregistry.modelcontextprotocol.io%2Fv0.1%2Fservers%3Fsearch%3Ddev.agentaction%2Fmcp&query=%24.servers%5B0%5D.server.version&label=MCP%20Registry&prefix=v&color=blue)](https://registry.modelcontextprotocol.io/v0.1/servers?search=dev.agentaction/mcp)
-
 **Trust infrastructure for autonomous AI agents.**
+
+[![MCP Registry](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fregistry.modelcontextprotocol.io%2Fv0.1%2Fservers%3Fsearch%3Ddev.agentaction%2Fmcp&query=%24.servers%5B0%5D.server.version&label=MCP%20Registry&prefix=v&color=blue)](https://registry.modelcontextprotocol.io/v0.1/servers?search=dev.agentaction/mcp)
 
 AgentAction is the trust layer between autonomous agents and enterprise
 systems: it evaluates decisions, enforces policy, authorizes actions, and
