@@ -46,14 +46,18 @@ npx wrangler secret put CLOUDFLARE_ACCOUNT_ID --name agentaction-site
 generated config has an empty `vars` block (`--keep-vars` also protects
 dashboard vars). It must be the 32-character hex account ID.
 
-## Domain cutover (not yet done)
+## Custom domain
 
-1. Verify the workers.dev deployment (pages, `/whats-new`, `/blog`, forms).
-2. Replace the apex `agentaction.dev` DNS record (and `www.agentaction.dev` if
-   it exists) that points to OpenAI Sites with Worker custom domains for those
-   hostnames.
-3. Add them as `custom_domain` routes in `localBindingConfig` in
-   `vite.config.ts` (`routes: [{ pattern: "agentaction.dev", custom_domain: true }]`)
-   so later deploys keep them.
+`agentaction.dev` is the Worker's custom domain (`routes` in
+`localBindingConfig` in `vite.config.ts`), so every deploy keeps it. It
+previously pointed to OpenAI Sites. The deploy job's "Free agentaction.dev" step
+did the one-time cutover: when the hostname is not yet this Worker's custom
+domain, it logs the apex `A`/`AAAA`/`CNAME` records, uploads them as the
+`previous-apex-dns-records` artifact (90 days) and deletes them, and
+`wrangler deploy` then creates the custom domain. It refuses to take the
+hostname from another Worker. Once the domain is attached the step does nothing.
+There is no `www` record.
 
-Rollback: remove the custom domains and restore the previous DNS record.
+Rollback: remove the custom domain from the Worker (dashboard: Workers &
+Pages > agentaction-site > Settings > Domains & Routes), remove the `routes`
+entry, and recreate the records listed in the artifact or run log.

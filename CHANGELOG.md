@@ -4,7 +4,7 @@
 
 ### Changed
 
-- The website can now deploy from main to the `agentaction-site` Cloudflare Worker through a GitHub Actions workflow, and it also rebuilds when a release is published or edited so What's new stays current. The public domain still points to the previous host until the cutover.
+- The website can now deploy from main to the `agentaction-site` Cloudflare Worker through a GitHub Actions workflow, and it also rebuilds when a release is published or edited so What's new stays current. agentaction.dev now points to that Worker instead of the previous OpenAI Sites host; the deploy records the previous DNS records for rollback.
 
 ### Fixed
 
