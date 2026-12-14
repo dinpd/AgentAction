@@ -11,7 +11,13 @@ on:
       - ".github/workflows/agentaction-site-deploy.yml"
   release:
     # Rebuild so What's new and the homepage card pick up new or corrected highlights.
+    # Fires for releases created or edited with a personal token.
     types: [published, edited]
+  workflow_run:
+    # The Release workflow publishes with GITHUB_TOKEN, which does not trigger
+    # `release` events, so also rebuild when it finishes successfully.
+    workflows: ["Release AgentAction"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -26,7 +32,9 @@ env:
 
 jobs:
   preflight:
-    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name != 'workflow_run' && (github.event_name == 'release' || github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -58,7 +66,7 @@ jobs:
         with:
           # A release event runs on the tag; always deploy current main so editing
           # an old release cannot roll the site back.
-          ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
+          ref: ${{ (github.event_name == 'release' || github.event_name == 'workflow_run') && 'main' || github.sha }}
 
       - uses: actions/setup-node@v4
         with:
