@@ -7,6 +7,7 @@
 ### Security
 
 - Fixed the hosted gateway's audit event listing so a workspace-scoped request only returns that workspace's events. Reading `/tenants/<workspace>/audit/events` previously did not limit results to the workspace in the path, which also affected the console's audit views. Callers signed in with a workspace-bound OIDC token are now limited to their own workspace on every audit route, and a `tenant_id` filter naming a different workspace is refused with 403. Audit events that carry no workspace are no longer returned by workspace routes.
+- Updated development dependencies of the Workato and n8n reference integrations to clear published advisories for undici and ws. Runtime behavior is unchanged.
 
 ### Compatibility
 
