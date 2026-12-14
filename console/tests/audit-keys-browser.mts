@@ -18,12 +18,13 @@ const server=createServer(async(req,res)=>{
  calls.push(`${req.method} ${url.pathname}`);
  let value:any={};
  const revoke=/^\/api\/console\/onboarding\/tenants\/acme\/audit-keys\/([^/]+)\/revoke$/.exec(url.pathname);
- if(url.pathname==='/api/console/session')value={tenant_id:'acme',email:'owner@example.com',workspace_mode:'directory',memberships:[{tenant:{tenant_id:'acme',display_name:'acme'},membership:{role}}]};
+ if(url.pathname==='/api/console/session')value={tenant_id:'acme',email:'owner@example.com',workspace_mode:'directory',memberships:['acme','beta'].map(id=>({tenant:{tenant_id:id,display_name:id},membership:{role}}))};
+ else if(url.pathname==='/api/console/onboarding/tenants/beta/setup')value={schema_version:'agentaction.tenant-setup.v1',tenant_id:'beta',membership:{role},sources:[],members:[],invitations:[],ingestion:{observed:false},...(role==='owner'?{audit_keys:[],audit_key_limit:LIMIT}:{})};
  else if(url.pathname==='/api/console/onboarding/tenants/acme/setup')value={schema_version:'agentaction.tenant-setup.v1',tenant_id:'acme',membership:{role},sources:[],members:[],invitations:[],ingestion:{observed:false,last_observed_at:null,last_event_type:null,last_agent_id:null},...(role==='owner'?{audit_keys:keys,audit_key_limit:LIMIT}:{})};
  else if(req.method==='POST'&&url.pathname==='/api/console/onboarding/tenants/acme/audit-keys'){
   if(role!=='owner'){res.statusCode=403;value={error:{code:'audit_keys_owner_required',message:'Only workspace owners can manage audit keys.'}};}
   else if(keys.filter(k=>!k.revoked_at).length>=LIMIT){res.statusCode=409;value={error:'a workspace can have at most 3 active audit keys; revoke one first'};}
-  else{const label=JSON.parse(body).label;const key=SECRET.slice(0,-1)+String(keys.length);secretSeen.push(key);keys.unshift({key_id:'akey_'+(keys.length+1),label,prefix:key.slice(0,13),created_at:'2026-12-14T09:30:00.000Z',last_used_at:keys.length===1?'2026-12-14T10:00:00.000Z':null,revoked_at:null,status:'active'});res.statusCode=201;value={key,audit_key:keys[0]};}
+  else{const label=JSON.parse(body).label;if(label==='slow')await new Promise(r=>setTimeout(r,600));const key=SECRET.slice(0,-1)+String(keys.length);secretSeen.push(key);keys.unshift({key_id:'akey_'+(keys.length+1),label,prefix:key.slice(0,13),created_at:'2026-12-14T09:30:00.000Z',last_used_at:keys.length===1?'2026-12-14T10:00:00.000Z':null,revoked_at:null,status:'active'});res.statusCode=201;value={key,audit_key:keys[0]};}
  }
  else if(req.method==='POST'&&revoke){const target=keys.find(k=>k.key_id===revoke[1]);if(!target)res.statusCode=404;else{Object.assign(target,{revoked_at:'2026-12-14T11:00:00.000Z',status:'revoked'});value={audit_key:target};}}
  else if(url.pathname.endsWith('/activity'))value={schema_version:'agentaction.activity-page.v1',tenant_id:'acme',events:[],pagination:{}};
@@ -104,6 +105,23 @@ try {
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:'/tmp/agentaction-audit-keys-mobile.png',fullPage:true});
  await page.setViewportSize({width:1440,height:1000});
+ // A key requested for one workspace is never shown under another. The switcher is locked while the request
+ // is pending; a switch forced around that lock yields a notice that names the key's own workspace.
+ keys=[];await page.goto(base+'/#setup');await page.reload();
+ await card.getByText('No audit keys yet.',{exact:true}).waitFor();
+ await page.locator('[data-tenant-select]').selectOption('acme');
+ await card.getByLabel('Label').fill('slow');
+ await card.getByRole('button',{name:'Create audit key',exact:true}).click();
+ assert.equal(await page.locator('[data-tenant-select]').isDisabled(),true);
+ await page.evaluate(()=>{const select=document.querySelector('[data-tenant-select]') as HTMLSelectElement;select.disabled=false;select.value='beta';select.dispatchEvent(new Event('change',{bubbles:true}));});
+ await page.getByText('Audit key created for workspace acme',{exact:true}).waitFor();
+ const slowKey=secretSeen.at(-1)!;
+ assert.match(await page.locator('[data-setup-message-detail]').innerText(),new RegExp('belongs to acme, not the workspace now selected.*'+slowKey));
+ assert.equal(await page.locator('[data-audit-key-secret]').isHidden(),true);
+ assert.equal(await page.locator('[data-audit-key-value]').textContent(),'');
+ assert.equal(await page.locator('[data-tenant-select]').isDisabled(),false);
+ assert.equal(await page.locator('[data-tenant-select]').inputValue(),'beta');
+ assert.equal(await card.locator('[data-audit-key-id]').count(),0);
  // Operators and viewers: no audit key section, no audit key request.
  for(const lesser of ['operator','viewer'] as const){
   role=lesser;calls.length=0;await page.goto(base+'/#setup');await page.reload();

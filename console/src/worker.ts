@@ -122,6 +122,7 @@ const AUDIT_QUERY = new Set([
   "jit_grant_id",
   "limit",
   "cursor",
+  "before",
 ]);
 const APPROVAL_QUERY = new Set(["status", "agent_id", "limit", "cursor"]);
 const ACTIVITY_QUERY = new Set([
@@ -4857,16 +4858,34 @@ export function consoleApp(runtime: ConsoleAppRuntime, catalog: { id: string; ve
     if (!tenantId || activeRole !== "owner") return;
     const label = auditKeyLabel.value.trim();
     if (!label) return;
+    // The key belongs to the workspace selected now. Lock the switcher while the request is pending
+    // and re-check afterwards, so a key is never shown under a different workspace.
+    const originTenant = tenantId;
     createAuditKeyButton.disabled = true;
-    const result = await write(`/api/console/onboarding/tenants/${encodeURIComponent(tenantId)}/audit-keys`, "POST", { label });
+    tenantSelect.disabled = true;
+    let result: { body: any; response: Response };
+    try {
+      result = await write(`/api/console/onboarding/tenants/${encodeURIComponent(originTenant)}/audit-keys`, "POST", { label });
+    } finally {
+      tenantSelect.disabled = workspaceMode === "sso_fixed" || tenantMemberships.length < 2;
+    }
+    const sameWorkspace = tenantId === originTenant;
     if (!result.response.ok) {
       createAuditKeyButton.disabled = false;
       return setSetupMessage("error", "Audit key creation failed", failureMessage(result.body, "The audit key could not be created."));
     }
     const key = safeText(result.body.key, "");
+    if (!sameWorkspace) {
+      setSetupMessage(
+        "ready",
+        `Audit key created for workspace ${originTenant}`,
+        `This key belongs to ${originTenant}, not the workspace now selected. It will not be shown again, so copy it now: ${key}`,
+      );
+      return;
+    }
     auditKeyLabel.value = "";
     await loadSetup();
-    if (key) {
+    if (key && tenantId === originTenant) {
       auditKeyValue.textContent = key;
       auditKeySecret.hidden = false;
     }

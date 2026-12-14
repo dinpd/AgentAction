@@ -194,7 +194,8 @@ const timeline = await agentaction.listAuditEvents({
 workspace's events and works with a workspace audit key (`aa_audit_...`) as the client's token. Without
 `tenantId` it calls the unscoped `GET /audit/events`, which returns only the default workspace. Version
 0.2.0 changed this: 0.1.0 sent `tenant_id` as a query parameter to `/audit/events`, which gateway 0.61.0 now
-refuses with 403 for any named workspace.
+refuses with 403 for any named workspace. Pass `limit` (up to 250) and `before` (the previous
+response's `next_cursor`) to page back through the workspace's retained events.
 
 For hosted PII egress checks, include the exact data-flow context:
 

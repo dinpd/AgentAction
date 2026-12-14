@@ -985,3 +985,19 @@ test("refuses audit key management for viewer and operator claims before calling
   assert.equal(calls.length, 1);
   assert.equal(new URL(calls[0].url).pathname, "/control-plane/tenants/tenant-alpha/audit-keys");
 });
+
+test("forwards the audit paging cursor and still refuses tenant overrides on audit events", async () => {
+  const calls: GatewayCall[] = [];
+  const env = baseEnv(calls);
+  const paged = await worker.fetch(
+    accessRequest("/api/console/tenants/tenant-alpha/audit/events?limit=250&before=3f1c0d9e-0000-4000-8000-000000000000"),
+    env,
+  );
+  assert.equal(paged.status, 200);
+  assert.equal(
+    new URL(calls.at(-1)!.url).search,
+    "?limit=250&before=3f1c0d9e-0000-4000-8000-000000000000",
+  );
+  const override = await worker.fetch(accessRequest("/api/console/tenants/tenant-alpha/audit/events?tenant_id=other&before=x"), env);
+  assert.equal(override.status, 400);
+});

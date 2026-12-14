@@ -203,10 +203,18 @@ curl -sS -X POST "https://<worker-host>/tenants/acme/audit-keys/akey_.../revoke"
 
 Workspace owners manage the same keys from the console (see the console
 README); the console calls the private `/control-plane/tenants/<id>/audit-keys`
-routes, which check the signed-in owner's membership. The gateway keeps the most
-recent 250 audit events across all workspaces, so a key sees the recent events
-of its workspace within that window; export events continuously rather than
-relying on history.
+routes, which check the signed-in owner's membership. The gateway keeps the newest
+1,000 audit events of each workspace (and of the default workspace)
+independently, so a busy workspace never pushes out another's events. Events
+recorded before 0.61.0 are seeded into a workspace's window from the previous
+shared window on first use. Page back with `before=<audit_id>`: when more
+events exist the response carries `next_cursor`, the audit ID to pass as
+`before` for the next older page (`limit` is at most 250).
+
+```bash
+curl -sS "https://<worker-host>/tenants/acme/audit/events?limit=250&before=$NEXT_CURSOR" \
+  -H "authorization: Bearer $AUDIT_KEY"
+```
 
 ## Versioned intent profiles
 

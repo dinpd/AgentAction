@@ -5931,3 +5931,117 @@ test("the built-in audit and approvals pages read workspace events through the t
     assert.match(page, /\/tenants\/" \+ encodeURIComponent/);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Per-workspace audit retention and paging
+// ---------------------------------------------------------------------------
+
+async function postAudit(env: Record<string, unknown>, ctx: TestContext, event: Record<string, unknown>): Promise<void> {
+  const stored = await call(env, ctx, "POST", "/audit/webhook/agentid", { type: "test.audit", ...event }, { authorization: "Bearer hook" });
+  assert.equal(stored.status, 202);
+}
+
+async function walkAudit(
+  env: Record<string, unknown>,
+  ctx: TestContext,
+  path: string,
+  headers: Record<string, string>,
+  limit: number,
+): Promise<{ markers: string[]; pages: number }> {
+  const markers: string[] = [];
+  let cursor: string | null = null;
+  let pages = 0;
+  do {
+    const query: string = `limit=${limit}${cursor ? `&before=${encodeURIComponent(cursor)}` : ""}`;
+    const page: { status: number; body: any } = await call(env, ctx, "GET", `${path}?${query}`, undefined, headers);
+    assert.equal(page.status, 200);
+    markers.push(...page.body.events.map((event: any) => String(event.payload.marker)));
+    cursor = page.body.next_cursor;
+    pages += 1;
+    assert.ok(pages < 50);
+  } while (cursor);
+  return { markers, pages };
+}
+
+test("a workspace keeps its own audit events when another workspace is busy, and pages walk the window", async () => {
+  const { env, ctx } = auditKeyEnvironment();
+  for (let index = 0; index < 5; index += 1) {
+    await postAudit(env, ctx, { tenant_id: "ws-a", marker: `a-${index}` });
+    for (let other = 0; other < 70; other += 1) await postAudit(env, ctx, { tenant_id: "ws-b", marker: `b-${index}-${other}` });
+  }
+  await postAudit(env, ctx, { marker: "default-1" });
+  const { key } = await createKey(env, ctx, "ws-a");
+  const headers = bearer(key);
+  // 350 events from ws-b pushed everything out of the shared 250-event window.
+  const shared = await call(env, ctx, "GET", "/audit/events?limit=250", undefined, adminHeaders);
+  assert.equal(shared.body.events.length, 1);
+  const all = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?limit=250", undefined, headers);
+  assert.deepEqual(auditMarkers(all).filter((marker) => marker.startsWith("a-")), ["a-0", "a-1", "a-2", "a-3", "a-4"]);
+  assert.equal(all.body.next_cursor, null);
+  const walked = await walkAudit(env, ctx, "/tenants/ws-a/audit/events", headers, 2);
+  assert.equal(walked.markers.filter((marker) => marker.startsWith("a-")).length, 5);
+  assert.equal(walked.markers.length, 5 + 1); // plus the key-created event
+  assert.equal(walked.pages, 3);
+  assert.equal(new Set(walked.markers).size, walked.markers.length);
+  const unknownCursor = await call(env, ctx, "GET", "/tenants/ws-a/audit/events?before=missing", undefined, headers);
+  assert.deepEqual([unknownCursor.body.events, unknownCursor.body.next_cursor], [[], null]);
+  const ws_b = await call(env, ctx, "GET", "/tenants/ws-b/audit/events?limit=250", undefined, adminHeaders);
+  assert.equal(ws_b.body.events.length, 250);
+  assert.equal(typeof ws_b.body.next_cursor, "string");
+});
+
+test("each workspace retains its newest 1000 audit events and older records are deleted", async () => {
+  const { env, namespace, ctx } = auditKeyEnvironment();
+  for (let index = 0; index < 1_005; index += 1) await postAudit(env, ctx, { tenant_id: "ws-a", marker: `a-${String(index).padStart(4, "0")}` });
+  await postAudit(env, ctx, { tenant_id: "ws-b", marker: "b-0" });
+  const walked = await walkAudit(env, ctx, "/tenants/ws-a/audit/events", adminHeaders, 250);
+  assert.equal(walked.markers.length, 1_000);
+  assert.equal(walked.pages, 4);
+  assert.equal(walked.markers[0], "a-1004");
+  assert.equal(walked.markers.at(-1), "a-0005");
+  const store = namespace.stores.get("audit")!;
+  const index = store.get("audit:index:t:ws-a") as string[];
+  assert.equal(index.length, 1_000);
+  assert.ok(index.every((id) => id.length <= 64));
+  const records = [...store.keys()].filter((key) => /^audit:[0-9a-f-]{36}$/.test(key));
+  assert.equal(records.length, 1_001); // 1000 for ws-a plus one for ws-b: the five oldest were deleted
+  assert.equal((store.get("audit:index") as string[]).length, 250);
+  assert.equal((store.get("audit:index:t:ws-b") as string[]).length, 1);
+});
+
+test("a workspace index is seeded once from the existing shared window", async () => {
+  const { env, namespace, ctx } = auditKeyEnvironment();
+  const store = (namespace.get("audit"), namespace.stores.get("audit")!);
+  const seed = [
+    ["id-4", "ws-a", "a-4"], ["id-3", "ws-b", "b-3"], ["id-2", "ws-a", "a-2"], ["id-1", null, "d-1"], ["id-0", "ws-a", "a-0"],
+  ] as const;
+  for (const [id, tenant, marker] of seed) {
+    store.set(`audit:${id}`, { audit_id: id, received_at: "2026-12-01T00:00:00.000Z", schema_version: "agentid.audit.v1", type: "test.audit", tenant_id: tenant, payload: { marker } });
+  }
+  store.set("audit:index", seed.map(([id]) => id));
+  assert.equal(store.has("audit:index:t:ws-a"), false);
+
+  const before = await call(env, ctx, "GET", "/tenants/ws-a/audit/events", undefined, adminHeaders);
+  assert.deepEqual(before.body.events.map((event: any) => event.payload.marker), ["a-4", "a-2", "a-0"]);
+  assert.deepEqual(store.get("audit:index:t:ws-a"), ["id-4", "id-2", "id-0"]);
+  const defaults = await call(env, ctx, "GET", "/audit/events", undefined, adminHeaders);
+  assert.deepEqual(defaults.body.events.map((event: any) => event.payload.marker), ["d-1"]);
+
+  // Seeding on write keeps the old events ahead of the new one.
+  await postAudit(env, ctx, { tenant_id: "ws-b", marker: "b-new" });
+  const wsB = await call(env, ctx, "GET", "/tenants/ws-b/audit/events", undefined, adminHeaders);
+  assert.deepEqual(wsB.body.events.map((event: any) => event.payload.marker), ["b-new", "b-3"]);
+});
+
+test("the default workspace has its own retained window", async () => {
+  const { env, namespace, ctx } = auditKeyEnvironment();
+  await postAudit(env, ctx, { marker: "default-old" });
+  await postAudit(env, ctx, { tenant_id: null, marker: "default-null" });
+  for (let index = 0; index < 1_010; index += 1) await postAudit(env, ctx, { tenant_id: "ws-b", marker: `b-${index}` });
+  const defaults = await walkAudit(env, ctx, "/audit/events", adminHeaders, 250);
+  assert.deepEqual(defaults.markers, ["default-null", "default-old"]);
+  assert.equal((namespace.stores.get("audit")!.get("audit:index:default") as string[]).length, 2);
+  const named = await call(env, ctx, "GET", "/tenants/ws-b/audit/events?limit=250", undefined, adminHeaders);
+  assert.equal(named.body.events.every((event: any) => event.tenant_id === "ws-b"), true);
+  assert.equal((await call(env, ctx, "GET", "/tenants/ws-b/audit/events?tenant_id=ws-a", undefined, adminHeaders)).status, 403);
+});

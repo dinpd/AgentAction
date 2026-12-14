@@ -264,7 +264,7 @@ All tenant evidence routes below are `GET` only and tenant-prefixed:
 | `/api/console/tenants/:tenant/activity/events` | same tenant path | bounded time, agent, event, tool, shadow decision, execution state, intent binding, limit, cursor |
 | `/api/console/tenants/:tenant/intent-profiles[/:id]` | same tenant path | list pagination only |
 | `/api/console/tenants/:tenant/intent-contracts[/:id]` | same tenant path | job/profile filters and pagination on lists |
-| `/api/console/tenants/:tenant/audit/events` | same tenant path | audit filters and pagination |
+| `/api/console/tenants/:tenant/audit/events` | same tenant path | audit filters, `limit` and the `before` paging cursor |
 | `/api/console/tenants/:tenant/approvals[/:id]` | same tenant path | list filters and pagination |
 
 `/api/console/session` returns the authenticated subject, optional email,

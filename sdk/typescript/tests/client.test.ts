@@ -318,11 +318,13 @@ test("listAuditEvents encodes the workspace in the path and never sends tenant_i
   // Without a workspace the unscoped route is used; the gateway answers for the default workspace only.
   await client.listAuditEvents({ approvalId: "approval-1" });
   await client.listAuditEvents();
+  await client.listAuditEvents({ tenantId: "tenant-a", limit: 250, before: "audit-9" });
   assert.deepEqual(urls, [
     "https://gateway.example.com/tenants/team%2Fa%20b/audit/events",
     "https://gateway.example.com/tenants/tenant-a/audit/events?jit_grant_id=grant-1",
     "https://gateway.example.com/audit/events?approval_id=approval-1",
     "https://gateway.example.com/audit/events",
+    "https://gateway.example.com/tenants/tenant-a/audit/events?limit=250&before=audit-9",
   ]);
 });
 

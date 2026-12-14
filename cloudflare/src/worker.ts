@@ -1719,37 +1719,11 @@ export class AgentIdJitGrants {
     }
 
     if (request.method === "POST" && url.pathname === "/audit-events") {
-      const record = auditRecord(payload);
-      const index = await this.state.storage.get<string[]>("audit:index") || [];
-      index.unshift(record.audit_id);
-      const capped = index.slice(0, 250);
-      await this.state.storage.put(`audit:${record.audit_id}`, record);
-      await this.state.storage.put("audit:index", capped);
-      return json(record, 202);
+      return this.storeAuditEvent(auditRecord(payload));
     }
 
     if (request.method === "GET" && url.pathname === "/audit-events") {
-      const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || "100"), 1), 250);
-      const filters = {
-        type: url.searchParams.get("type") || "",
-        tenant_id: url.searchParams.get("tenant_id") || "",
-        agent_id: url.searchParams.get("agent_id") || "",
-        intent_id: url.searchParams.get("intent_id") || "",
-        tool: url.searchParams.get("tool") || "",
-        approval_id: url.searchParams.get("approval_id") || "",
-        jit_grant_id: url.searchParams.get("jit_grant_id") || "",
-      };
-      const defaultWorkspaceOnly = url.searchParams.get("default_workspace") === "1";
-      const index = await this.state.storage.get<string[]>("audit:index") || [];
-      const events: AuditRecord[] = [];
-      for (const id of index) {
-        const record = await this.state.storage.get<AuditRecord>(`audit:${id}`);
-        if (!record || !auditMatches(record, filters)) continue;
-        if (defaultWorkspaceOnly && stringValue(record.tenant_id)) continue;
-        events.push(record);
-        if (events.length >= limit) break;
-      }
-      return json({ events, count: events.length });
+      return this.listAuditEvents(url);
     }
 
     if (request.method === "POST" && url.pathname === "/activity/batches") {
@@ -2477,6 +2451,93 @@ export class AgentIdJitGrants {
     const key = `${evalId}.${version}`;
     return BUILTIN_EVAL_DEFINITIONS.find((definition) => definition.profile_key === key)
       || this.state.storage.get<EvalDefinition>(`eval:${key}`);
+  }
+
+  private auditWorkspaceIndexKey(tenantId: string): string {
+    return tenantId ? `audit:index:t:${tenantId}` : "audit:index:default";
+  }
+
+  // Seeds a workspace index from the shared recent window (newest first) so events
+  // stored before per-workspace retention existed stay visible.
+  private async backfillAuditIndex(tenantId: string, globalIndex: string[]): Promise<string[]> {
+    const seeded: string[] = [];
+    for (let offset = 0; offset < globalIndex.length; offset += 128) {
+      const ids = globalIndex.slice(offset, offset + 128);
+      const records = await this.state.storage.get<AuditRecord>(ids.map((id) => `audit:${id}`));
+      for (const id of ids) {
+        const record = records.get(`audit:${id}`);
+        if (record && stringValue(record.tenant_id) === tenantId) seeded.push(id);
+      }
+    }
+    return seeded.slice(0, AUDIT_WORKSPACE_RETENTION);
+  }
+
+  private async storeAuditEvent(record: AuditRecord): Promise<Response> {
+    const globalIndex = await this.state.storage.get<string[]>("audit:index") || [];
+    const tenantId = stringValue(record.tenant_id);
+    const indexKey = this.auditWorkspaceIndexKey(tenantId);
+    const existing = await this.state.storage.get<string[]>(indexKey);
+    const workspaceIndex = existing ? [...existing] : await this.backfillAuditIndex(tenantId, globalIndex);
+    workspaceIndex.unshift(record.audit_id);
+    const retained = workspaceIndex.slice(0, AUDIT_WORKSPACE_RETENTION);
+    await this.state.storage.put(`audit:${record.audit_id}`, record);
+    await this.state.storage.put(indexKey, retained);
+    await this.state.storage.put("audit:index", [record.audit_id, ...globalIndex].slice(0, 250));
+    // A record is deleted only when it leaves its own workspace's retained window.
+    for (const id of workspaceIndex.slice(AUDIT_WORKSPACE_RETENTION)) {
+      await this.state.storage.delete(`audit:${id}`);
+    }
+    return json(record, 202);
+  }
+
+  private async listAuditEvents(url: URL): Promise<Response> {
+    const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || "100") || 100, 1), 250);
+    const filters = {
+      type: url.searchParams.get("type") || "",
+      tenant_id: url.searchParams.get("tenant_id") || "",
+      agent_id: url.searchParams.get("agent_id") || "",
+      intent_id: url.searchParams.get("intent_id") || "",
+      tool: url.searchParams.get("tool") || "",
+      approval_id: url.searchParams.get("approval_id") || "",
+      jit_grant_id: url.searchParams.get("jit_grant_id") || "",
+    };
+    const before = url.searchParams.get("before") || "";
+    const defaultWorkspaceOnly = url.searchParams.get("default_workspace") === "1";
+    let index: string[];
+    if (filters.tenant_id || defaultWorkspaceOnly) {
+      const tenantId = defaultWorkspaceOnly ? "" : filters.tenant_id;
+      const indexKey = this.auditWorkspaceIndexKey(tenantId);
+      const stored = await this.state.storage.get<string[]>(indexKey);
+      if (stored) {
+        index = stored;
+      } else {
+        index = await this.backfillAuditIndex(tenantId, await this.state.storage.get<string[]>("audit:index") || []);
+        if (index.length > 0) await this.state.storage.put(indexKey, index);
+      }
+    } else {
+      index = await this.state.storage.get<string[]>("audit:index") || [];
+    }
+    let start = 0;
+    if (before) {
+      const position = index.indexOf(before);
+      if (position < 0) return json({ events: [], count: 0, next_cursor: null });
+      start = position + 1;
+    }
+    const events: AuditRecord[] = [];
+    for (let offset = start; offset < index.length && events.length <= limit; offset += 128) {
+      const ids = index.slice(offset, offset + 128);
+      const records = await this.state.storage.get<AuditRecord>(ids.map((id) => `audit:${id}`));
+      for (const id of ids) {
+        const record = records.get(`audit:${id}`);
+        if (!record || !auditMatches(record, filters)) continue;
+        if (defaultWorkspaceOnly && stringValue(record.tenant_id)) continue;
+        events.push(record);
+        if (events.length > limit) break;
+      }
+    }
+    const more = events.length > limit;
+    const page = events.slice(0, limit);
+    return json({ events: page, count: page.length, next_cursor: more ? page[page.length - 1].audit_id : null });
   }
 
   async auditKeyRequest(method: string, pathname: string, payload: Record<string, unknown>): Promise<Response> {
@@ -5410,6 +5471,8 @@ function randomSecret(prefix: string): string {
   return `${prefix}_${encoded}`;
 }
 
+// Newest audit events kept per workspace (ids are 36-character UUIDs, so an index stays near 40 KiB).
+const AUDIT_WORKSPACE_RETENTION = 1_000;
 const AUDIT_KEY_PREFIX = "aa_audit_";
 const AUDIT_KEY_ACTIVE_LIMIT = 10;
 const AUDIT_KEY_LAST_USED_INTERVAL_MS = 60 * 60 * 1_000;

@@ -531,6 +531,8 @@ export type AuditRecord = {
 export type AuditListResponse = {
   events: AuditRecord[];
   count: number;
+  /** Audit ID to pass as `before` for the next older page, or null on the last page. */
+  next_cursor?: string | null;
   auth?: Record<string, unknown>;
 };
 
@@ -846,16 +848,18 @@ export class AgentActionClient {
    * Reads recent audit events. With `tenantId` it calls `/tenants/<tenantId>/audit/events`, which
    * returns only that workspace's events and also accepts a workspace audit key. Without
    * `tenantId` it calls the unscoped `/audit/events`, which since gateway 0.61.0 returns only the
-   * default workspace (events without a tenant); it never returns another workspace's events.
+   * default workspace (events without a tenant); it never returns another workspace's events. Pass the previous response's `next_cursor` as `before`
+   * to page back through the workspace's retained events.
    */
   async listAuditEvents(
-    options: { tenantId?: string; intentId?: string; approvalId?: string; jitGrantId?: string; limit?: number } = {},
+    options: { tenantId?: string; intentId?: string; approvalId?: string; jitGrantId?: string; limit?: number; before?: string } = {},
   ): Promise<AuditListResponse> {
     const search = new URLSearchParams();
     if (options.intentId) search.set("intent_id", options.intentId);
     if (options.approvalId) search.set("approval_id", options.approvalId);
     if (options.jitGrantId) search.set("jit_grant_id", options.jitGrantId);
     if (options.limit) search.set("limit", String(options.limit));
+    if (options.before) search.set("before", options.before);
     const base = options.tenantId ? `/tenants/${encodeURIComponent(options.tenantId)}/audit/events` : "/audit/events";
     return this.get<AuditListResponse>(`${base}${search.size ? `?${search}` : ""}`, [200]);
   }
