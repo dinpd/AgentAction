@@ -12,8 +12,15 @@ const { d1, r2 } = hostingConfig;
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 
 const localBindingConfig = {
+  // Deployed as the Cloudflare Worker `agentaction-site`. Deliberately no
+  // `routes`: the custom-domain cutover is a separate step (see DEPLOY.md).
+  name: "agentaction-site",
   main: "./worker/index.ts",
   compatibility_flags: ["nodejs_compat"],
+  workers_dev: true,
+  // worker/index.ts reads env.ASSETS and env.IMAGES.
+  assets: { binding: "ASSETS" },
+  images: { binding: "IMAGES" },
   d1_databases: d1
     ? [
         {

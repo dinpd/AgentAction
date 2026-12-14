@@ -1,0 +1,99 @@
+name: Deploy AgentAction Site
+
+# Deploys website/ to the `agentaction-site` Cloudflare Worker (workers.dev only).
+# No route or custom domain is attached here; see website/DEPLOY.md.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "website/**"
+      - "recipes/**"
+      - ".github/workflows/agentaction-site-deploy.yml"
+  release:
+    # Rebuild so What's new and the homepage card pick up new or corrected highlights.
+    types: [published, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agentaction-site-deploy
+  cancel-in-progress: false
+
+env:
+  SITE_URL: https://agentaction-site.drisw.workers.dev
+
+jobs:
+  preflight:
+    if: github.event_name == 'release' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Cloudflare secrets are set
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set for this repository."
+            exit 1
+          fi
+
+      - name: Token is active
+        run: |
+          api() { curl -sS --fail-with-body -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4$1"; }
+          if api "/user/tokens/verify" | jq -e '.success == true and .result.status == "active"' >/dev/null 2>&1; then exit 0; fi
+          if api "/accounts/$CLOUDFLARE_ACCOUNT_ID/tokens/verify" | jq -e '.success == true and .result.status == "active"' >/dev/null 2>&1; then exit 0; fi
+          echo "::error::The Cloudflare API token is not active."
+          exit 1
+
+  deploy:
+    needs: preflight
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A release event runs on the tag; always deploy current main so editing
+          # an old release cannot roll the site back.
+          ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      # Builds the Worker into dist/ and runs the site tests.
+      - run: npm test
+
+      - name: Deploy Worker (workers.dev only)
+        run: npx wrangler deploy --keep-vars
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Live check
+        run: |
+          for check in "/|New in AgentAction" "/whats-new|Recent feature highlights"; do
+            path=${check%%|*}
+            marker=${check#*|}
+            ok=0
+            for attempt in $(seq 1 30); do
+              code=$(curl -sS -o /tmp/page.html -w '%{http_code}' --max-time 15 "$SITE_URL$path" || true)
+              if [ "$code" = "200" ] && grep -q "$marker" /tmp/page.html; then
+                echo "$SITE_URL$path ok"
+                ok=1
+                break
+              fi
+              sleep 10
+            done
+            if [ "$ok" != "1" ]; then
+              echo "::error::$SITE_URL$path did not return 200 with '$marker' within 5 minutes (last HTTP $code)."
+              exit 1
+            fi
+          done
