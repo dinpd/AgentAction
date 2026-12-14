@@ -1,7 +1,7 @@
 name: Deploy AgentAction Site
 
-# Deploys website/ to the `agentaction-site` Cloudflare Worker (workers.dev only).
-# No route or custom domain is attached here; see website/DEPLOY.md.
+# Deploys website/ to the `agentaction-site` Cloudflare Worker, the origin for agentaction.dev.
+# See website/DEPLOY.md for the custom domain and rollback.
 on:
   push:
     branches: [main]
@@ -29,6 +29,9 @@ concurrency:
 
 env:
   SITE_URL: https://agentaction-site.drisw.workers.dev
+  SITE_HOSTNAME: agentaction.dev
+  ZONE_NAME: agentaction.dev
+  SERVICE: agentaction-site
 
 jobs:
   preflight:
@@ -79,29 +82,77 @@ jobs:
       # Builds the Worker into dist/ and runs the site tests.
       - run: npm test
 
-      - name: Deploy Worker (workers.dev only)
+      # One-time cutover from the previous host. A Worker custom domain cannot be
+      # created over existing DNS records, so when agentaction.dev is not yet this
+      # Worker's custom domain, record the apex A/AAAA/CNAME records (rollback
+      # data, logged and uploaded) and remove them; `wrangler deploy` then creates
+      # the custom domain from the `routes` entry in vite.config.ts.
+      - name: Free agentaction.dev for the Worker custom domain
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          api() { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" "$@"; }
+          base=https://api.cloudflare.com/client/v4
+          domains=$(api "$base/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/domains?hostname=$SITE_HOSTNAME")
+          echo "$domains" | jq -e '.success == true' >/dev/null || { echo "::error::Cannot list Worker custom domains."; echo "$domains"; exit 1; }
+          if echo "$domains" | jq -e --arg s "$SERVICE" '[.result[] | select(.service == $s)] | length > 0' >/dev/null; then
+            echo "$SITE_HOSTNAME is already the custom domain of $SERVICE."
+            exit 0
+          fi
+          if echo "$domains" | jq -e '.result | length > 0' >/dev/null; then
+            echo "::error::$SITE_HOSTNAME is the custom domain of another Worker; not taking it over."
+            echo "$domains" | jq '.result'
+            exit 1
+          fi
+          zone=$(api "$base/zones?name=$ZONE_NAME&account.id=$CLOUDFLARE_ACCOUNT_ID" | jq -r '.result[0].id // empty')
+          [ -n "$zone" ] || { echo "::error::Zone $ZONE_NAME is not visible to this token."; exit 1; }
+          records=$(api "$base/zones/$zone/dns_records?name=$SITE_HOSTNAME&per_page=100")
+          echo "$records" | jq -e '.success == true' >/dev/null || { echo "::error::Cannot read DNS records."; echo "$records"; exit 1; }
+          echo "$records" | jq '[.result[] | select(.type == "A" or .type == "AAAA" or .type == "CNAME") | {id, type, name, content, proxied, ttl, comment}]' > "$RUNNER_TEMP/previous-apex-records.json"
+          echo "Previous $SITE_HOSTNAME records (restore these to roll back):"
+          cat "$RUNNER_TEMP/previous-apex-records.json"
+          for id in $(jq -r '.[].id' "$RUNNER_TEMP/previous-apex-records.json"); do
+            api -X DELETE "$base/zones/$zone/dns_records/$id" | jq -e '.success == true' >/dev/null || { echo "::error::Could not delete DNS record $id."; exit 1; }
+            echo "Deleted $id"
+          done
+
+      - name: Keep the previous DNS records as rollback data
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: previous-apex-dns-records
+          path: ${{ runner.temp }}/previous-apex-records.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Deploy Worker and custom domain
         run: npx wrangler deploy --keep-vars
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-      - name: Live check
+      - name: Live check (workers.dev and agentaction.dev)
         run: |
-          for check in "/|New in AgentAction" "/whats-new|Recent feature highlights"; do
-            path=${check%%|*}
-            marker=${check#*|}
-            ok=0
-            for attempt in $(seq 1 30); do
-              code=$(curl -sS -o /tmp/page.html -w '%{http_code}' --max-time 15 "$SITE_URL$path" || true)
-              if [ "$code" = "200" ] && grep -q "$marker" /tmp/page.html; then
-                echo "$SITE_URL$path ok"
-                ok=1
-                break
+          for base in "$SITE_URL" "https://$SITE_HOSTNAME"; do
+            for check in "/|New in AgentAction" "/whats-new|Recent feature highlights"; do
+              path=${check%%|*}
+              marker=${check#*|}
+              ok=0
+              code=""
+              for attempt in $(seq 1 30); do
+                code=$(curl -sS -o /tmp/page.html -w '%{http_code}' --max-time 15 "$base$path" || true)
+                if [ "$code" = "200" ] && grep -q "$marker" /tmp/page.html; then
+                  echo "$base$path ok"
+                  ok=1
+                  break
+                fi
+                sleep 10
+              done
+              if [ "$ok" != "1" ]; then
+                echo "::error::$base$path did not return 200 with '$marker' within 5 minutes (last HTTP $code)."
+                exit 1
               fi
-              sleep 10
             done
-            if [ "$ok" != "1" ]; then
-              echo "::error::$SITE_URL$path did not return 200 with '$marker' within 5 minutes (last HTTP $code)."
-              exit 1
-            fi
           done

@@ -12,9 +12,10 @@ const { d1, r2 } = hostingConfig;
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 
 const localBindingConfig = {
-  // Deployed as the Cloudflare Worker `agentaction-site`. Deliberately no
-  // `routes`: the custom-domain cutover is a separate step (see DEPLOY.md).
+  // Deployed as the Cloudflare Worker `agentaction-site`, which is the origin
+  // for agentaction.dev (see DEPLOY.md).
   name: "agentaction-site",
+  routes: [{ pattern: "agentaction.dev", custom_domain: true }],
   main: "./worker/index.ts",
   compatibility_flags: ["nodejs_compat"],
   workers_dev: true,
