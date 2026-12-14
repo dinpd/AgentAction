@@ -18,9 +18,13 @@
 - A self-hosted stdio server and Dockerfile with a configurable gateway URL, an npm-ready (unpublished) `@agentaction/mcp-server` package, and Registry metadata (`server.json`, name `dev.agentaction/mcp`) with publishing steps for the official MCP Registry. `mcp-server/DEPLOY.md` describes what a deploy changes and how to roll back.
 - A pull-request workflow for the package (tests, type-check, a local Worker smoke test, build and a deploy dry run) and a conformance test that has the real gateway sign a receipt and verifies it with the server.
 
+### Changed
+
+- The hosted gateway now signs provider authorization receipts (RS256, key ID `agentaction-receipt-2026-12`) and publishes the public key at `/.well-known/jwks.json`, so `verify_receipt` and provider middleware can check hosted receipts. `/authorize` responses gain an `authorization_receipt`; existing fields are unchanged.
+
 ### Compatibility
 
-- Backward-compatible. No gateway, console, Python API or schema change and no migration. The hosted server is a new service; it takes effect when the hand-started deploy workflow publishes it and is a preview whose limits may change.
+- Backward-compatible. No gateway code, console, Python API or schema change and no migration; receipt signing on the hosted gateway is configuration and adds a field. The hosted server is a new service; it takes effect when the hand-started deploy workflow publishes it and is a preview whose limits may change.
 - `verify_receipt` expects the gateway's default receipt issuer (`agentpass-cloudflare`) and audience (`agentpass-provider`); a gateway configured with other values needs the server's `RECEIPT_ISSUER` and `RECEIPT_AUDIENCE` set to match.
 - The npm package and the container image are not published, and the first public listing is the official MCP Registry only.
 - Install the Python wheel or source distribution from the v0.62.0 GitHub release. The standalone MCP tester requires Node 22 or later. npm packages retain independent versions.
