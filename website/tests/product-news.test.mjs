@@ -66,9 +66,19 @@ test('refreshes, coalesces, caches for an hour and retains last good content wit
 });
 
 test('falls back on rate limits, malformed or oversized feeds and older features', async () => {
-  for (const response of [new Response('', { status: 429 }), new Response('{'), Response.json({ message: 'error' }), Response.json([release({ published_at: '2026-10-01T00:00:00Z' })]), new Response('x'.repeat(300_000)), new Response('small', { headers: { 'content-length': '300000' } })]) {
+  for (const response of [new Response('', { status: 429 }), new Response('{'), Response.json({ message: 'error' }), Response.json([release({ published_at: '2026-10-01T00:00:00Z' })]), new Response('x'.repeat(1_100_000)), new Response('small', { headers: { 'content-length': '1100000' } })]) {
     assert.deepEqual(await createProductNewsLoader(fallback, { fetcher: async () => response })(), fallback);
   }
+});
+
+test('accepts feeds over 256 KiB under 1 MiB and rejects larger ones', async () => {
+  const assets = Array.from({ length: 2000 }, (_, i) => ({ name: `asset-${i}.whl`, url: `https://api.github.com/assets/${i}`, note: 'x'.repeat(100) }));
+  const feed = [release({ tag_name: 'v0.51.0', prerelease: false, published_at: '2026-10-12T00:00:00Z', assets }), release({ tag_name: 'v0.49.0-rc.1', published_at: '2026-10-01T00:00:00Z', assets })];
+  const size = JSON.stringify(feed).length;
+  assert.ok(size > 256 * 1024 && size < 1024 * 1024);
+  assert.equal((await createProductNewsLoader(fallback, { fetcher: async () => new Response(JSON.stringify(feed)) })()).tag, 'v0.51.0');
+  const huge = JSON.stringify([release({ tag_name: 'v0.51.0', published_at: '2026-10-12T00:00:00Z', assets: 'x'.repeat(1_100_000) })]);
+  assert.deepEqual(await createProductNewsLoader(fallback, { fetcher: async () => new Response(huge) })(), fallback);
 });
 
 test('aborts slow requests and retains fallback', async () => {

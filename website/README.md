@@ -154,8 +154,8 @@ summary` bullet (90/230 characters). The bundled history records its editorial
 review timestamp separately from each source release's publication date.
 
 Refresh is server-side on visits, cached for one hour per Worker instance, with
-coalesced requests, a two-second timeout, a 256 KiB response limit and five-minute
-failure backoff. Outages retain bundled or last-good content. No credentials,
+coalesced requests, a two-second timeout, a 1 MiB response limit (release bodies over 256 KiB are skipped) and
+five-minute failure backoff. Outages retain bundled or last-good content. No credentials,
 CI write permissions, schedule or new deployments are needed for future
 highlights. If patch releases push the feature out of the 30-release feed, the
 fallback/last-good card remains.
