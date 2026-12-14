@@ -2,11 +2,16 @@
 
 ## Unreleased
 
+### Fixed
+
+- The website's What's new feed accepts release feeds up to 1 MiB, so new feature highlights appear again instead of the bundled history; individual release notes over 256 KiB are still skipped. The bundled history now covers 0.57 through 0.62.
+- The 0.62.0 website highlight notes the official MCP Registry listing (`dev.agentaction/mcp`), and the README shows a Registry badge.
+
 ## 0.62.0 - 2026-12-14
 
 ### Website highlight
 
-- Hosted MCP server for AI assistants: Assistants can verify AgentAction receipts, read a workspace's audit trail with a read-only key, and check public MCP servers. Preview: server checks are rate limited and are not a safety certification.
+- Hosted MCP server, now in the official MCP Registry: Add AgentAction to an AI assistant from the official MCP Registry to verify receipts, read a workspace audit trail with a read-only key and check public MCP servers. Preview: checks are rate limited, not a safety certification.
 
 ### Added
 

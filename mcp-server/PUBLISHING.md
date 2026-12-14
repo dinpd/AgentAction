@@ -2,8 +2,8 @@
 
 The first public listing is the official MCP Registry
 (`registry.modelcontextprotocol.io`) only. npm, a container registry and other
-directories come later. Nothing here has been published: these are the steps to
-run by hand once the server is deployed and verified (see
+directories come later. The server is now listed there as `dev.agentaction/mcp`;
+these are the steps used to publish it and to publish later versions (see
 [`DEPLOY.md`](DEPLOY.md)).
 
 [`server.json`](server.json) describes a remote server:

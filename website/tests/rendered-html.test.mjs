@@ -109,21 +109,21 @@ test("shows dated public feature news beside the digest above the hero", async (
 test("publishes recent public feature highlights with shared feed, strategic copy and discovery metadata", async (t) => {
   const feature = {
     tag_name: 'v0.99.0', draft: false, prerelease: false,
-    published_at: '2026-10-24T10:00:00Z',
+    published_at: '2026-12-20T10:00:00Z',
     body: '### Website highlight\n\n- Governed tool access: Review the permitted action and its evidence.\n\n### Added\n\n- Controlled acceptance fixture.',
   };
   for (const scenario of [
     {
       name: 'newer release from the public feed',
       releaseFeed: () => Response.json([feature]),
-      title: 'Governed tool access', tag: 'v0.99.0', date: '2026-10-24', count: 6,
+      title: 'Governed tool access', tag: 'v0.99.0', date: '2026-12-20', count: 6,
       summary: 'Review the permitted action and its evidence.', status: 'Feature release',
     },
     {
       name: 'bundled reviewed history during a feed outage',
       releaseFeed: () => { throw new Error('Controlled feed outage'); },
-      title: 'Workato integration', tag: 'v0.50.0-rc.1', date: '2026-10-11', count: 5,
-      summary: 'Bring action controls and outcome evidence into Workato recipes.', status: 'Release candidate',
+      title: 'Hosted MCP server, now in the official MCP Registry', tag: 'v0.62.0', date: '2026-12-14', count: 6,
+      summary: 'Add AgentAction to an AI assistant from the official MCP Registry to verify receipts, read a workspace audit trail with a read-only key and check public MCP servers. Preview: checks are rate limited, not a safety certification.', status: 'Feature release',
     },
   ]) await t.test(scenario.name, async () => {
     let requests = 0;

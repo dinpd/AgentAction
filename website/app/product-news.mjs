@@ -1,7 +1,8 @@
 // Only public release metadata crosses this boundary; no GitHub token is needed.
 export const RELEASES_URL = 'https://api.github.com/repos/dinpd/AgentAction/releases?per_page=30';
 const RELEASE_ROOT = 'https://github.com/dinpd/AgentAction/releases/tag/';
-const MAX_BYTES = 256 * 1024;
+const MAX_BODY_BYTES = 256 * 1024;
+const MAX_FEED_BYTES = 1024 * 1024;
 
 function plainText(value) {
   return value.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -17,7 +18,7 @@ function firstBullet(body, heading) {
 export function selectProductNewsHistory(releases) {
   if (!Array.isArray(releases)) return [];
   const candidates = releases.flatMap((release) => {
-    if (!release || release.draft !== false || typeof release.tag_name !== 'string' || typeof release.body !== 'string' || release.body.length > MAX_BYTES) return [];
+    if (!release || release.draft !== false || typeof release.tag_name !== 'string' || typeof release.body !== 'string' || release.body.length > MAX_BODY_BYTES) return [];
     const version = /^v(\d+)\.(\d+)\.0(?:-rc\.[1-9]\d*)?$/.exec(release.tag_name);
     if (!version || (Number(version[1]) === 0 && Number(version[2]) === 0)) return [];
     if (typeof release.published_at !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(release.published_at) || !Number.isFinite(Date.parse(release.published_at))) return [];
@@ -73,7 +74,7 @@ function mergeHistory(current, incoming) {
 }
 
 async function boundedJson(response) {
-  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('Release feed unavailable');
+  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > MAX_FEED_BYTES) throw new Error('Release feed unavailable');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let bytes = 0;
@@ -83,7 +84,7 @@ async function boundedJson(response) {
       const { done, value } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > MAX_BYTES) throw new Error('Release feed too large');
+      if (bytes > MAX_FEED_BYTES) throw new Error('Release feed too large');
       body += decoder.decode(value, { stream: true });
     }
     return JSON.parse(body + decoder.decode());

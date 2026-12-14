@@ -1,42 +1,50 @@
 [
   {
-    "tag_name": "v0.50.0-rc.1",
+    "tag_name": "v0.62.0",
     "draft": false,
-    "prerelease": true,
-    "published_at": "2026-10-11T03:10:14Z",
-    "body": "### Website highlight\n\n- Workato integration: Bring action controls and outcome evidence into Workato recipes. The reference integration demonstrates human-reviewed and automatic paths using synthetic USD refunds capped at $100.\n\n### Added\n\n- Automatic Workato synthetic-refund policy path: eligible USD refunds up to $100 execute with scope-bound single-use JIT authorization and signed outcome verification, without a reviewer or approval request.",
-    "reviewed_at": "2026-10-13T21:45:49Z"
+    "prerelease": false,
+    "published_at": "2026-12-14T08:44:09Z",
+    "body": "### Website highlight\n\n- Hosted MCP server, now in the official MCP Registry: Add AgentAction to an AI assistant from the official MCP Registry to verify receipts, read a workspace audit trail with a read-only key and check public MCP servers. Preview: checks are rate limited, not a safety certification.\n\n### Added\n\n- **Hosted AgentAction MCP server** (`mcp-server/`), a Cloudflare Worker at `https://mcp.agentaction.dev/mcp` (streamable HTTP, stateless, read-only) with three tools: `verify_receipt`, `get_audit_trail` and `check_mcp_server`. `GET /health` reports `ok`, `version` and `audit_trail_configured`; `GET /` is a short summary page. The Worker reaches the gateway only through a service binding.",
+    "reviewed_at": "2026-12-14T21:30:00Z"
   },
   {
-    "tag_name": "v0.48.0-rc.1",
+    "tag_name": "v0.61.0",
     "draft": false,
-    "prerelease": true,
-    "published_at": "2026-10-08T15:25:45Z",
-    "body": "### Website highlight\n\n- Research workflows with step-by-step evidence: Follow newly saved research workflows from source retrieval to report delivery, with a recorded history of each step. See what ran and where a run stopped; older workflows keep their existing behavior.\n\n### Added\n\n- Newly saved social scanners execute the frozen, server-validated v2 workflow contract: bounded operations, typed input connections, AI instructions and parameters, retrieval/poll/deadline limits, report bounds and stable delivery identity.",
-    "reviewed_at": "2026-10-13T21:45:49Z"
+    "prerelease": false,
+    "published_at": "2026-12-14T07:31:03Z",
+    "body": "### Website highlight\n\n- Read-only audit keys for your workspace: Workspace owners can create revocable keys that let log exporters and other external tools read that workspace's audit events and nothing else. Each key is shown once and can be revoked at any time.\n\n### Added\n\n- **Audit keys** in the console's Workspace settings. A workspace owner creates a key with a label, sees it once with a copy button, and can list keys (label, prefix, created, last used, status) and revoke them after confirmation. Only owners can see or manage audit keys; operators and viewers do not. A workspace can hold 10 active keys.",
+    "reviewed_at": "2026-12-14T21:30:00Z"
   },
   {
-    "tag_name": "v0.47.0-rc.1",
+    "tag_name": "v0.60.0",
     "draft": false,
-    "prerelease": true,
-    "published_at": "2026-10-07T19:22:11Z",
-    "body": "### Website highlight\n\n- Research workflow transparency: Inspect a research agent’s instructions, source connections and selection evidence in My agents and Runs. These read-only records explain the workflow without executing it.\n\n### Added\n\n- Read-only social research workflow inspection in My agents and Runs: typed step connections, AI instructions/model, provider bindings, limits, failure behavior and evidence associated with stable step IDs.",
-    "reviewed_at": "2026-10-13T21:45:49Z"
+    "prerelease": false,
+    "published_at": "2026-11-09T18:45:13Z",
+    "body": "### Website highlight\n\n- Policy Lab for agent governance: In the signed-in console preview, find recurring approval, denial and execution issues for supervised agents and Hermes. Inspect the evidence and preview how a tighter call limit would affect historical decisions.\n\n### Added\n\n- **Improve controls** in the authenticated console. Filter findings by agent, category and time window, open the underlying run evidence, and save review decisions as a workspace owner or operator. Workspace viewers can inspect findings and proposals.",
+    "reviewed_at": "2026-12-14T21:30:00Z"
   },
   {
-    "tag_name": "v0.45.0-rc.1",
+    "tag_name": "v0.59.0-rc.1",
     "draft": false,
     "prerelease": true,
-    "published_at": "2026-09-26T01:06:31Z",
-    "body": "### Website highlight\n\n- Twice-daily research on your schedule: Schedule an optional second daily research scan in your local timezone, with separate spending limits for each source. Each scan looks back 24 hours, so reports can overlap.\n\n### Added\n\n- Optional second daily local research time, shown in saved cards and the explicit schedule review. The scheduler chooses the next local slot across timezone and daylight-saving changes.",
-    "reviewed_at": "2026-10-13T21:45:49Z"
+    "published_at": "2026-10-29T00:03:06Z",
+    "body": "### Website highlight\n\n- Hosted MCP behavior tests: Run reviewed staging plans in an authenticated AgentAction workspace without a local install. Reuse connected accounts, save plans in your browser, and recover recent reports without replaying a request. Preview limits apply.\n\n### Added\n\n- A Run in cloud path from the MCP checker to the signed-in console. Owners and operators select an approved connected staging server, review the fixture and call count, then use one Run tests button. Navigation, plan loading and imports never execute tools.",
+    "reviewed_at": "2026-12-14T21:30:00Z"
   },
   {
-    "tag_name": "v0.43.0-rc.1",
+    "tag_name": "v0.58.0-rc.1",
     "draft": false,
     "prerelease": true,
-    "published_at": "2026-09-25T20:57:48Z",
-    "body": "### Website highlight\n\n- One place to review agent actions: Find pending actions in a dedicated Approvals queue, review the exact proposed call and open its run history. Approval still applies only to the action you reviewed.\n\n### Added\n\n- A dedicated Approvals menu with a workspace-scoped pending count. The queue contains actionable proposed calls with the existing exact-argument review, revision, approval and cancellation controls.",
-    "reviewed_at": "2026-10-13T21:45:49Z"
+    "published_at": "2026-10-28T21:18:27Z",
+    "body": "### Website highlight\n\n- Repeatable MCP behavior tests: Try a one-click synthetic sample, save a test plan, and run selected staging checks with a downloadable local tester. Results separate passed, failed, untested and inconclusive behavior; provider outcomes remain unverified.\n\n### Added\n\n- Preview behavior tests in the public MCP checker: one-click synthetic success and timeout samples, guided inputs, saved browser plans, JSON plan/report import and export, and explicit evidence limits.",
+    "reviewed_at": "2026-12-14T21:30:00Z"
+  },
+  {
+    "tag_name": "v0.57.0-rc.1",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-10-28T20:21:31Z",
+    "body": "### Website highlight\n\n- MCP workflow diagnostics: Compare exported MCP catalogs in the checker or CI, summarize passive observation findings, and inspect a synthetic lost-response recovery walkthrough. Runtime behavior and provider-specific recovery still need testing.\n\n### Added\n\n- Local baseline comparison in the public readiness checker and an offline comparison command with human/JSON output and CI exit codes. Per-tool digests cover the retained catalog beyond the display limit; incomplete, truncated or incompatible observations cannot produce an unchanged verdict.",
+    "reviewed_at": "2026-12-14T21:30:00Z"
   }
 ]
