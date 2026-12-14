@@ -1,0 +1,34 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.agentaction/mcp",
+  "title": "AgentAction",
+  "description": "Verify AgentAction receipts, read a workspace audit trail and check public MCP servers.",
+  "version": "0.62.0",
+  "websiteUrl": "https://mcp.agentaction.dev/",
+  "repository": {
+    "url": "https://github.com/dinpd/agentaction",
+    "source": "github",
+    "subfolder": "mcp-server"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.agentaction.dev/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Only for the get_audit_trail tool: a read-only workspace audit key, sent as \"Bearer aa_audit_...\". Create one under Workspace settings, Audit keys in the console. verify_receipt and check_mcp_server need no key.",
+          "isRequired": false,
+          "isSecret": true,
+          "value": "Bearer {audit_key}",
+          "variables": {
+            "audit_key": {
+              "description": "Workspace audit key (starts with aa_audit_).",
+              "isSecret": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "agentaction-mcp",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-09-18",
+  // global_fetch_strictly_public keeps check_mcp_server's outbound fetches off private networks,
+  // the same boundary the public MCP checker (console/wrangler.readiness.jsonc) relies on.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "mcp.agentaction.dev", "custom_domain": true }],
+  // The gateway is reached only through this binding, never over the public internet.
+  "services": [{ "binding": "GATEWAY", "service": "agentid-gateway" }],
+  // Per-IP limits for anonymous tools. namespace_id values must be unique in the Cloudflare account
+  // (the MCP checker uses 247). See mcp-server/DEPLOY.md.
+  "ratelimits": [
+    { "name": "VERIFY_LIMITER", "namespace_id": "6201", "simple": { "limit": 60, "period": 60 } },
+    { "name": "AUDIT_LIMITER", "namespace_id": "6202", "simple": { "limit": 30, "period": 60 } },
+    { "name": "CHECK_LIMITER", "namespace_id": "6203", "simple": { "limit": 5, "period": 60 } }
+  ],
+  "vars": { "RECEIPT_ISSUER": "agentpass-cloudflare", "RECEIPT_AUDIENCE": "agentpass-provider" },
+  // The shared console precheck imports this package from ../console, which has no node_modules in this build.
+  "alias": { "@cfworker/json-schema": "./node_modules/@cfworker/json-schema/dist/esm/index.js" },
+  "observability": { "enabled": false }
+}

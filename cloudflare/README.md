@@ -175,6 +175,9 @@ digest-to-workspace index so a key alone selects the workspace that can verify
 and revoke it. The full key is returned once, in the create response, and is
 never logged, listed or written to an audit event.
 
+**Use from AI assistants.** The hosted MCP server's `get_audit_trail` tool reads
+this route with an audit key; see [`mcp-server/`](../mcp-server/README.md).
+
 **Management.** Creating, listing and revoking keys is limited to the gateway
 `AGENTID_API_KEY` and the internal service credential. Audit keys, workspace
 OIDC tokens and an unauthenticated gateway cannot manage keys. A workspace can

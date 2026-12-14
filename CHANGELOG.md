@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 0.62.0 - 2026-12-14
+
+### Website highlight
+
+- Hosted MCP server for AI assistants: Assistants can verify AgentAction receipts, read a workspace's audit trail with a read-only key, and check public MCP servers. Preview: server checks are rate limited and are not a safety certification.
+
+### Added
+
+- **Hosted AgentAction MCP server** (`mcp-server/`), a Cloudflare Worker at `https://mcp.agentaction.dev/mcp` (streamable HTTP, stateless, read-only) with three tools: `verify_receipt`, `get_audit_trail` and `check_mcp_server`. `GET /health` reports `ok`, `version` and `audit_trail_configured`; `GET /` is a short summary page. The Worker reaches the gateway only through a service binding.
+- `verify_receipt` checks a gateway provider authorization receipt (the `authorization_receipt.jws` token, an object with `jws`, or the whole `/authorize` response) against the gateway's published key set: RS256 only, signature, issuer, audience and expiry, with the decoded claims and a reason code. Altered, expired, foreign-key and wrongly addressed receipts return `valid: false`; the claims of an unverified receipt are marked as such. No key is needed.
+- `get_audit_trail` reads a workspace's audit events through `GET /tenants/<workspace>/audit/events` with the gateway's filters, `limit` (up to 250) and the `before` cursor, and returns `next_cursor`. It always requires a workspace audit key (`aa_audit_...`), sent as an `Authorization: Bearer` header; clients that cannot set headers may pass `audit_key`, which exposes the key to the model and conversation log. A missing, unknown, revoked or wrong-workspace key returns a clear tool error. The key is never logged or echoed.
+- `check_mcp_server` runs the public MCP checker's credential-free pre-check (reachability, transport, authentication, tool catalog) on a public HTTPS endpoint. It imports the checker's endpoint policy and probe, so private, reserved and local targets are refused, and the Worker uses `global_fetch_strictly_public`.
+- Per-IP rate limits for the anonymous tools (60 `verify_receipt`, 30 `get_audit_trail` and 5 `check_mcp_server` calls per minute), a 64 KiB request limit and strict input schemas.
+- A self-hosted stdio server and Dockerfile with a configurable gateway URL, an npm-ready (unpublished) `@agentaction/mcp-server` package, and Registry metadata (`server.json`, name `dev.agentaction/mcp`) with publishing steps for the official MCP Registry. `mcp-server/DEPLOY.md` describes what a deploy changes and how to roll back.
+- A pull-request workflow for the package (tests, type-check, a local Worker smoke test, build and a deploy dry run) and a conformance test that has the real gateway sign a receipt and verifies it with the server.
+
+### Compatibility
+
+- Backward-compatible. No gateway, console, Python API or schema change and no migration. The hosted server is a new service; it takes effect when the hand-started deploy workflow publishes it and is a preview whose limits may change.
+- `verify_receipt` expects the gateway's default receipt issuer (`agentpass-cloudflare`) and audience (`agentpass-provider`); a gateway configured with other values needs the server's `RECEIPT_ISSUER` and `RECEIPT_AUDIENCE` set to match.
+- The npm package and the container image are not published, and the first public listing is the official MCP Registry only.
+- Install the Python wheel or source distribution from the v0.62.0 GitHub release. The standalone MCP tester requires Node 22 or later. npm packages retain independent versions.
+
 ## 0.61.0 - 2026-12-14
 
 ### Website highlight

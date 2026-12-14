@@ -1,0 +1,56 @@
+name: MCP Server
+
+# Checks only. Deploying is the hand-started workflow in mcp-server-deploy.yml.
+# Paths include the code the server shares with the public MCP checker (console/src) and the gateway
+# receipt format its conformance test exercises (cloudflare/src).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "mcp-server/**"
+      - "console/src/**"
+      - "cloudflare/src/**"
+      - ".github/workflows/mcp-server.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mcp-server/**"
+      - "console/src/**"
+      - "cloudflare/src/**"
+      - ".github/workflows/mcp-server.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mcp-server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mcp-server/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test tools, Worker and receipt compatibility with the gateway
+        run: npm test
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: Smoke test the Worker locally (health, initialize, tools/list)
+        run: npm run smoke
+
+      - name: Build the stdio package
+        run: npm run build
+
+      - name: Verify Worker bundle
+        run: npx wrangler deploy --dry-run --outdir /tmp/agentaction-mcp-dist
