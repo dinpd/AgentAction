@@ -424,6 +424,16 @@ class FakeDocument {
       "[data-source-id]",
       "[data-source-agent-id]",
       "[data-invite-members-card]",
+      "[data-audit-keys-card]",
+      "[data-audit-key-list]",
+      "[data-audit-key-secret]",
+      "[data-audit-key-value]",
+      "[data-copy-audit-key]",
+      "[data-dismiss-audit-key]",
+      "[data-create-audit-key-form]",
+      "[data-audit-key-label]",
+      "[data-create-audit-key-button]",
+      "[data-audit-key-limit]",
       "[data-create-invite-form]",
       "[data-member-email]",
       "[data-member-role]",
@@ -595,6 +605,7 @@ function makeRuntime(options: RuntimeOptions = {}) {
   let workspaceMigrated = false;
   let invitationJoined = false;
   const createdInvitations: Array<Record<string, unknown>> = [];
+  const auditKeys: Array<Record<string, unknown>> = [];
   const runtime = {
     Date: FixedDate,
     document,
@@ -655,6 +666,27 @@ function makeRuntime(options: RuntimeOptions = {}) {
           delivery: { status: options.invitationDelivery || "sent" },
         }, 201);
       }
+      if (path === "/api/console/onboarding/tenants/acme/audit-keys" && init?.method === "POST") {
+        const submitted = JSON.parse(String(init.body || "{}"));
+        const key = "aa_audit_" + "Q".repeat(43);
+        auditKeys.unshift({
+          key_id: `akey_${auditKeys.length + 1}`,
+          label: submitted.label,
+          prefix: key.slice(0, 13),
+          created_at: "2026-07-25T12:00:00.000Z",
+          last_used_at: null,
+          revoked_at: null,
+          status: "active",
+        });
+        return response({ key, audit_key: auditKeys[0] }, 201);
+      }
+      const revokeMatch = /^\/api\/console\/onboarding\/tenants\/acme\/audit-keys\/([^/]+)\/revoke$/.exec(path);
+      if (revokeMatch && init?.method === "POST") {
+        const target = auditKeys.find((entry) => entry.key_id === revokeMatch[1]);
+        if (!target) return response({ error: "audit key not found" }, 404);
+        Object.assign(target, { revoked_at: "2026-07-25T12:30:00.000Z", status: "revoked" });
+        return response({ audit_key: target });
+      }
       if (/^\/api\/console\/onboarding\/tenants\/(?:acme|beta)\/setup$/.test(path)) {
         const isBeta = path.includes("/beta/");
         const role = isBeta ? "viewer" : "owner";
@@ -668,6 +700,7 @@ function makeRuntime(options: RuntimeOptions = {}) {
         return response({
           ...setup,
           invitations: [...createdInvitations, ...(Array.isArray(setup.invitations) ? setup.invitations : [])],
+          ...(role === "owner" ? { audit_keys: structuredClone(auditKeys), audit_key_limit: 3 } : {}),
         });
       }
       if (/^\/api\/console\/onboarding\/tenants\/(?:acme|beta)\/evals$/.test(path)) {
@@ -2519,5 +2552,67 @@ test("unknown, duplicated and stale recipe query values never become trusted rec
     assert.equal(app.document.querySelector("[data-recipe-title]")?.textContent, "Review the current agent template");
     assert.doesNotMatch(app.document.querySelector("[data-recipe-detail]")?.textContent || "", /<script>/);
     assert.equal(app.requestBodies.length, 0);
+  }
+});
+
+
+test("owners create audit keys that are shown once, listed without the secret and revoked on demand", async () => {
+  const { controller, document, requests, requestBodies } = makeRuntime({ hash: "#setup" });
+  await controller.ready;
+
+  assert.equal(document.get("[data-audit-keys-card]").hidden, false);
+  assert.match(textOf(document.get("[data-audit-key-list]")), /No audit keys yet/);
+  assert.equal(document.get("[data-audit-key-limit]").textContent, "0 of 3 active keys used.");
+
+  document.get("[data-audit-key-label]").value = "  Log exporter ";
+  await document.get("[data-create-audit-key-form]").dispatch("submit");
+  assert.deepEqual(requestBodies.find((request) => request.path.endsWith("/audit-keys"))?.body, { label: "Log exporter" });
+  const secret = "aa_audit_" + "Q".repeat(43);
+  assert.equal(document.get("[data-audit-key-secret]").hidden, false);
+  assert.equal(document.get("[data-audit-key-value]").textContent, secret);
+  assert.match(document.get("[data-setup-message-title]").textContent, /Audit key created/);
+  assert.equal(document.get("[data-audit-key-label]").value, "");
+  const listed = textOf(document.get("[data-audit-key-list]"));
+  assert.match(listed, /Log exporter/);
+  assert.match(listed, /aa_audit_QQQQ…/);
+  assert.match(listed, /Last used Never/);
+  assert.match(listed, /Active/);
+  assert.equal(listed.includes(secret), false);
+
+  // A reload of the settings keeps the list but never brings the secret back.
+  document.get("[data-dismiss-audit-key]").listeners.get("click")?.[0]({ preventDefault() {} });
+  assert.equal(document.get("[data-audit-key-secret]").hidden, true);
+  assert.equal(document.get("[data-audit-key-value]").textContent, "");
+  await controller.loadSetup();
+  assert.equal(document.get("[data-audit-key-secret]").hidden, true);
+  assert.equal(textOf(document.get("[data-audit-key-list]")).includes(secret), false);
+  assert.equal(document.get("[data-audit-key-limit]").textContent, "1 of 3 active keys used.");
+
+  const row = document.get("[data-audit-key-list]").children[0];
+  const revoke = row.children.at(-1)!.children[0];
+  await Promise.all(revoke.listeners.get("click")!.map((listener) => listener({ preventDefault() {} })));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(requests.includes("/api/console/onboarding/tenants/acme/audit-keys/akey_1/revoke"));
+  assert.match(textOf(document.get("[data-audit-key-list]")), /Revoked/);
+  assert.match(document.get("[data-setup-message-title]").textContent, /Audit key revoked/);
+  assert.equal(document.get("[data-audit-key-limit]").textContent, "0 of 3 active keys used.");
+});
+
+test("viewers and operators never see audit key controls or request the key list", async () => {
+  for (const role of ["viewer", "operator"]) {
+    const { controller, document, requests } = makeRuntime({
+      hash: "#setup",
+      setupPayload: {
+        membership: { tenant_id: "acme", role },
+        sources: [],
+        members: [],
+        invitations: [],
+        ingestion: { observed: false },
+      },
+    });
+    await controller.ready;
+    assert.equal(document.get("[data-audit-keys-card]").hidden, true, role);
+    assert.equal(document.get("[data-audit-key-list]").children.length, 0, role);
+    assert.equal(requests.some((path) => path.includes("/audit-keys")), false, role);
   }
 });

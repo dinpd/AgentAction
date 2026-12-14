@@ -139,7 +139,8 @@ login, an operator sees an always-available workspace control. They can:
 - see whether the tenant has received its first activity event;
 - create, rotate, or disable sources as an `owner` or `operator`; and
 - create viewer/operator invitations and inspect members as an `owner`; and
-- create immutable eval versions and assign them to new Jobs as an `owner`.
+- create immutable eval versions and assign them to new Jobs as an `owner`; and
+- create, list and revoke workspace audit keys as an `owner`.
 
 For an identity without a workspace, create and join choices are shown as
 primary onboarding. Once connected, current-workspace setup appears first and
@@ -169,7 +170,7 @@ source.
 Roles are ordered `viewer < operator < owner`. Viewers can inspect data,
 setup health, and eval configuration. Operators can also manage source
 credentials. Owners can also configure evals, invite members, read the member
-list, and create additional workspaces.
+list, manage audit keys, and create additional workspaces.
 Identities with no memberships may create their first workspace; identities
 with only viewer/operator memberships may not create another. Invitations
 cannot grant `owner`.
@@ -179,6 +180,38 @@ The header's **Log out** action uses the same-origin
 the Access session and clears the application authorization cookie; it does not
 claim to sign the user out of their upstream identity provider. The public demo
 does not display this action.
+
+## Audit keys
+
+**Workspace settings > Audit keys** (owners only) manages read-only credentials
+that let an external tool, such as a log exporter, read this workspace's audit
+events. An owner enters a label and selects **Create audit key**. The full key
+(`aa_audit_...`) is shown once in a highlighted panel with a **Copy key** button
+and a note that it will not be shown again; reloading the page or switching
+workspace removes it, and AgentAction keeps only a SHA-256 hash, so a lost key
+cannot be recovered and must be replaced. The list shows each key's label,
+display prefix, created time, last used time (or Never) and status; **Revoke**
+asks for confirmation and takes effect immediately. A workspace can hold 10
+active keys.
+
+Role rules follow the other credential controls: only `owner` can create, list
+or revoke audit keys. Operators and viewers do not see the section and the
+console never requests the list for them, because the key list is credential
+administration data (like the member list and invitations, which are also
+owner-only) and operators manage activity-source credentials, not read access to
+the audit trail. The console enforces this twice: a signed role claim below
+`owner` is refused with `403 audit_keys_owner_required` before any gateway call,
+and the gateway checks the directory membership for every audit key route.
+
+The browser uses `/api/console/onboarding/tenants/:tenant/audit-keys` (`GET`,
+`POST` with `{"label": "..."}`) and
+`/api/console/onboarding/tenants/:tenant/audit-keys/:key/revoke` (`POST`). These
+routes accept no query parameters, and the gateway's audit key management
+routes are not part of the read-only `/api/console/tenants/*` proxy allowlist.
+An audit key reads events with
+`curl -H "authorization: Bearer aa_audit_..." https://<gateway-host>/tenants/<workspace>/audit/events`;
+see the gateway README for scope, limits and revocation. Browser acceptance is
+`tests/audit-keys-browser.mts`.
 
 ## Evals
 
@@ -231,7 +264,7 @@ All tenant evidence routes below are `GET` only and tenant-prefixed:
 | `/api/console/tenants/:tenant/activity/events` | same tenant path | bounded time, agent, event, tool, shadow decision, execution state, intent binding, limit, cursor |
 | `/api/console/tenants/:tenant/intent-profiles[/:id]` | same tenant path | list pagination only |
 | `/api/console/tenants/:tenant/intent-contracts[/:id]` | same tenant path | job/profile filters and pagination on lists |
-| `/api/console/tenants/:tenant/audit/events` | same tenant path | audit filters and pagination |
+| `/api/console/tenants/:tenant/audit/events` | same tenant path | audit filters, `limit` and the `before` paging cursor |
 | `/api/console/tenants/:tenant/approvals[/:id]` | same tenant path | list filters and pagination |
 
 `/api/console/session` returns the authenticated subject, optional email,

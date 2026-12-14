@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+## 0.61.0 - 2026-12-14
+
+### Website highlight
+
+- Read-only audit keys for your workspace: Workspace owners can create revocable keys that let log exporters and other external tools read that workspace's audit events and nothing else. Each key is shown once and can be revoked at any time.
+
+### Added
+
+- **Audit keys** in the console's Workspace settings. A workspace owner creates a key with a label, sees it once with a copy button, and can list keys (label, prefix, created, last used, status) and revoke them after confirmation. Only owners can see or manage audit keys; operators and viewers do not. A workspace can hold 10 active keys.
+- Per-workspace audit retention: the gateway keeps the newest 1,000 audit events for each workspace (and for the default workspace), so a busy workspace no longer pushes out another's events. `GET /tenants/<workspace>/audit/events` accepts `before=<audit_id>` and returns `next_cursor` while older retained events remain, for exporters that page back through the window (`limit` stays capped at 250). The console route and `@agentaction/client` `listAuditEvents` accept `before` too.
+- A hosted gateway credential, `aa_audit_` followed by 32 random bytes, that authenticates only `GET /tenants/<workspace>/audit/events` for its own workspace with the existing filters. Every other request (another workspace, the unscoped `/audit/events`, any write, key management, every other endpoint) is refused with 403, and an unknown or revoked key gets 401. Revocation applies on the next request. The gateway stores only a SHA-256 digest and metadata, never the key.
+- Gateway routes to create, list and revoke audit keys (`POST` and `GET /tenants/<workspace>/audit-keys`, `POST /tenants/<workspace>/audit-keys/<key-id>/revoke`), limited to the gateway API key and the internal service credential. Creating and revoking record audit events without the secret.
+
+### Changed
+
+- The unscoped `GET /audit/events` now returns only the default workspace (events without a tenant) for every credential. A `tenant_id` naming any workspace is refused with 403, and a caller bound to a workspace through OIDC must use its workspace route. Workspace routes `GET /tenants/<workspace>/audit/events` are unchanged.
+- The gateway's built-in `/audit` page has a Workspace field and reads `/tenants/<workspace>/audit/events` when one is entered; the `/approvals` page reads its approval timeline from the workspace route.
+- The TypeScript client's `listAuditEvents` (`@agentaction/client` 0.2.0) calls `/tenants/<tenantId>/audit/events` when `tenantId` is given instead of sending `tenant_id` to `/audit/events`.
+
+### Compatibility
+
+- **Breaking for direct callers of the unscoped route.** Before 0.61.0 the gateway API key, the internal service credential and an unauthenticated gateway could read any workspace's events through `GET /audit/events?tenant_id=<workspace>`. That now returns 403, and `GET /audit/events` without `tenant_id` returns only events with no workspace. Migrate every workspace read to `GET /tenants/<workspace>/audit/events`; filters (`type`, `agent_id`, `intent_id`, `tool`, `approval_id`, `jit_grant_id`, `limit`) are unchanged and the response shape is unchanged.
+- **TypeScript client.** Upgrade `@agentaction/client` from 0.1.0 to 0.2.0 and deploy gateway 0.61.0 together. Version 0.1.0 clients that pass `tenantId` call the unscoped route and now receive 403. Clients that pass no `tenantId` keep calling `/audit/events` and see the default workspace only. Other languages and scripts that call `/audit/events?tenant_id=...` need the same path change.
+- The Python wheel and the Python APIs are unchanged. The tenant setup response gains `audit_keys` and `audit_key_limit` for owners only; existing fields are unchanged. No data migration is required; audit keys start empty. Audit events recorded before this release are seeded into each workspace's retained window from the previous shared window the first time that workspace's events are read or written.
+- Install the Python wheel or source distribution from the v0.61.0 GitHub release. The standalone MCP tester requires Node 22 or later. npm packages retain independent versions.
+
 ## 0.60.6 - 2026-12-14
 
 ### Security

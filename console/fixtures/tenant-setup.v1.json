@@ -5,6 +5,8 @@
   "sources": [],
   "members": [],
   "invitations": [],
+  "audit_keys": [],
+  "audit_key_limit": 10,
   "ingestion": {
     "observed": false,
     "last_observed_at": null,

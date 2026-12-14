@@ -294,13 +294,38 @@ test("listAuditEvents filters by approval correlation", async () => {
   const client = new AgentActionClient({
     baseUrl: "https://gateway.example.com",
     fetch: async (url) => {
-      assert.equal(String(url), "https://gateway.example.com/audit/events?tenant_id=tenant-a&intent_id=intent-1&approval_id=approval-1&limit=50");
+      assert.equal(String(url), "https://gateway.example.com/tenants/tenant-a/audit/events?intent_id=intent-1&approval_id=approval-1&limit=50");
       return jsonResponse(200, { events: [], count: 0 });
     },
   });
 
   const response = await client.listAuditEvents({ tenantId: "tenant-a", intentId: "intent-1", approvalId: "approval-1", limit: 50 });
   assert.equal(response.count, 0);
+});
+
+test("listAuditEvents encodes the workspace in the path and never sends tenant_id", async () => {
+  const urls: string[] = [];
+  const client = new AgentActionClient({
+    baseUrl: "https://gateway.example.com",
+    fetch: async (url) => {
+      urls.push(String(url));
+      return jsonResponse(200, { events: [], count: 0 });
+    },
+  });
+
+  await client.listAuditEvents({ tenantId: "team/a b" });
+  await client.listAuditEvents({ tenantId: "tenant-a", jitGrantId: "grant-1" });
+  // Without a workspace the unscoped route is used; the gateway answers for the default workspace only.
+  await client.listAuditEvents({ approvalId: "approval-1" });
+  await client.listAuditEvents();
+  await client.listAuditEvents({ tenantId: "tenant-a", limit: 250, before: "audit-9" });
+  assert.deepEqual(urls, [
+    "https://gateway.example.com/tenants/team%2Fa%20b/audit/events",
+    "https://gateway.example.com/tenants/tenant-a/audit/events?jit_grant_id=grant-1",
+    "https://gateway.example.com/audit/events?approval_id=approval-1",
+    "https://gateway.example.com/audit/events",
+    "https://gateway.example.com/tenants/tenant-a/audit/events?limit=250&before=audit-9",
+  ]);
 });
 
 test("unexpected statuses throw AgentActionHttpError", async () => {
