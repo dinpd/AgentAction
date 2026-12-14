@@ -37,7 +37,8 @@ npm audit --omit=dev
 
 The production build targets a Cloudflare Worker through vinext. Hosting
 metadata is stored in `.openai/hosting.json`; no credentials belong in the
-repository.
+repository. A GitHub Actions workflow deploys the same build to the
+`agentaction-site` Cloudflare Worker; see [DEPLOY.md](DEPLOY.md).
 
 ## Project inquiry delivery
 

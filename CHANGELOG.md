@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- The website can now deploy from main to the `agentaction-site` Cloudflare Worker through a GitHub Actions workflow, and it also rebuilds when a release is published or edited so What's new stays current. The public domain still points to the previous host until the cutover.
+
 ### Fixed
 
 - The website's What's new feed accepts release feeds up to 1 MiB, so new feature highlights appear again instead of the bundled history; individual release notes over 256 KiB are still skipped. The bundled history now covers 0.57 through 0.62.
