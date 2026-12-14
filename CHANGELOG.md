@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.60.6 - 2026-12-14
+
+### Security
+
+- Fixed the hosted gateway's audit event listing so a workspace-scoped request only returns that workspace's events. Reading `/tenants/<workspace>/audit/events` previously did not limit results to the workspace in the path, which also affected the console's audit views. Callers signed in with a workspace-bound OIDC token are now limited to their own workspace on every audit route, and a `tenant_id` filter naming a different workspace is refused with 403. Audit events that carry no workspace are no longer returned by workspace routes.
+
+### Compatibility
+
+- Backward-compatible fix. No migration is required. Requests for a workspace's own events return the same data as before.
+- Unscoped `/audit/events` reads by the gateway API key, the internal service token or an unauthenticated gateway are unchanged in this release; those credentials can already read any workspace by route. Cross-workspace reads on the unscoped route are planned to be removed in 0.61.0.
+- Install the Python wheel or source distribution from the v0.60.6 GitHub release. The standalone MCP tester requires Node 22 or later. npm packages retain independent versions.
+
 ## 0.60.5 - 2026-12-14
 
 ### Changed

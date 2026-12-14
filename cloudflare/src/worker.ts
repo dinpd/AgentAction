@@ -822,7 +822,24 @@ export default {
       }
 
       if (request.method === "GET" && route.endpoint === "audit" && route.resourceId === "events") {
+        // Audit events live in one shared store, so the workspace filter must come
+        // from the authorized scope, never from the caller's query. A tenant route
+        // scopes every credential to that tenant. An OIDC token with a tenant claim
+        // is bound to that tenant even on the unscoped route (for OIDC,
+        // context.tenant_id is only set without a route from the token claim).
+        // Unscoped reads by the global API key, internal service token or open mode
+        // are unchanged: those callers can already read any tenant by route, so this
+        // grants nothing new. 0.61.0 will remove cross-tenant reads from that route.
+        const scopeTenant = route.tenantId ??
+          (auth.context.method === "oidc" ? auth.context.tenant_id ?? null : null);
         const search = new URLSearchParams(url.searchParams);
+        if (scopeTenant) {
+          const requested = url.searchParams.get("tenant_id");
+          if (requested !== null && requested !== scopeTenant) {
+            return json({ error: "tenant_id does not match the authorized workspace" }, 403);
+          }
+          search.set("tenant_id", scopeTenant);
+        }
         const stored = await auditStore(env).fetch(new Request(`https://agentid.local/audit-events?${search.toString()}`));
         const body = await stored.json() as Record<string, unknown>;
         body.tenant_id = route.tenantId;
