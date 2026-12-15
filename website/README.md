@@ -42,14 +42,11 @@ repository. A GitHub Actions workflow deploys the same build to the
 
 ## Project inquiry delivery
 
-The homepage project form sends directly to `info@agentaction.dev` through the
-Cloudflare Email Service REST API and does not store submissions. Configure the
-Sites production runtime with `CLOUDFLARE_ACCOUNT_ID` and the secret
-`CLOUDFLARE_EMAIL_API_TOKEN`; neither value is exposed to the browser. Email
-Sending must be enabled for `agentaction.dev`, and the destination used by the
-`info@agentaction.dev` Email Routing rule must be verified before delivery can
-succeed.
-
+The homepage project form and the research download form send directly to
+`info@agentaction.dev` through the Cloudflare Email Service `send_email` Workers
+binding (`env.EMAIL`, restricted to that destination) and do not store
+submissions. No API token or account ID secret is needed. Email Sending must be
+enabled for `agentaction.dev`; see [DEPLOY.md](DEPLOY.md).
 
 ## Agent recipes
 

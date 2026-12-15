@@ -1,5 +1,14 @@
-type EmailEnv = { CLOUDFLARE_ACCOUNT_ID?: string; CLOUDFLARE_EMAIL_API_TOKEN?: string };
-type SendRequest = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+type EmailEnv = {
+  EMAIL?: {
+    send(message: {
+      from: { email: string; name: string };
+      to: string;
+      replyTo: { email: string; name: string };
+      subject: string;
+      text: string;
+    }): Promise<{ messageId: string }>;
+  };
+};
 const MAX_BYTES = 4096;
 
 function reply(body: Record<string, unknown>, status: number) {
@@ -25,7 +34,7 @@ async function readBody(request: Request): Promise<string | null> {
   } finally { reader.releaseLock(); }
 }
 
-export async function handleResearchDownload(request: Request, env: EmailEnv, sendRequest: SendRequest = fetch): Promise<Response> {
+export async function handleResearchDownload(request: Request, env: EmailEnv): Promise<Response> {
   if (request.method !== "POST") return reply({ error: "Method not allowed" }, 405);
   if (request.headers.get("origin") !== new URL(request.url).origin) return reply({ error: "Forbidden" }, 403);
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
@@ -50,28 +59,19 @@ export async function handleResearchDownload(request: Request, env: EmailEnv, se
     input.website !== "" || !Number.isFinite(elapsed) || elapsed < 1200 || elapsed > 86_400_000
   ) return reply({ error: "Check the form and try again" }, 400);
 
-  const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim() ?? "";
-  const token = env.CLOUDFLARE_EMAIL_API_TOKEN?.trim() ?? "";
   const unavailable = () => reply({ error: "Registration is unavailable. You can still download the paper directly." }, 503);
-  if (!/^[a-f0-9]{32}$/i.test(accountId) || !token) return unavailable();
+  if (!env.EMAIL) return unavailable();
   try {
-    const delivery = await sendRequest(`https://api.cloudflare.com/client/v4/accounts/${accountId}/email/sending/send`, {
-      method: "POST",
-      signal: AbortSignal.timeout(10_000),
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        to: "info@agentaction.dev",
-        from: { address: "website@agentaction.dev", name: "AgentAction website" },
-        reply_to: { address: email, name: name || "Research reader" },
-        subject: "[Research reader] Can We Trust 'Done'?",
-        text: ["Optional paper download registration", "Paper: Can We Trust 'Done'? (September 25, 2026)",
-          "https://agentaction.dev/research/completion-assessment", "", `Name: ${name || "Not provided"}`,
-          `Email: ${email}`, `Organization: ${organization || "Not provided"}`, "",
-          "Purpose: understand readership and, if useful, follow up about this research. No mailing-list subscription."].join("\n"),
-      }),
+    await env.EMAIL.send({
+      from: { email: "website@agentaction.dev", name: "AgentAction website" },
+      to: "info@agentaction.dev",
+      replyTo: { email, name: name || "Research reader" },
+      subject: "[Research reader] Can We Trust 'Done'?",
+      text: ["Optional paper download registration", "Paper: Can We Trust 'Done'? (September 25, 2026)",
+        "https://agentaction.dev/research/completion-assessment", "", `Name: ${name || "Not provided"}`,
+        `Email: ${email}`, `Organization: ${organization || "Not provided"}`, "",
+        "Purpose: understand readership and, if useful, follow up about this research. No mailing-list subscription."].join("\n"),
     });
-    const result = await delivery.json() as { success?: boolean };
-    if (!delivery.ok || result.success !== true) return unavailable();
   } catch { return unavailable(); }
   return reply({ received: true }, 200);
 }

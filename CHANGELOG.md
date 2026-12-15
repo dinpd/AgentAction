@@ -5,6 +5,7 @@
 ### Changed
 
 - The website can now deploy from main to the `agentaction-site` Cloudflare Worker through a GitHub Actions workflow, and it also rebuilds when a release is published or edited so What's new stays current. agentaction.dev now points to that Worker instead of the previous OpenAI Sites host; the deploy records the previous DNS records for rollback.
+- The website's project inquiry and research download forms send mail through the Cloudflare Email Service Workers binding, restricted to info@agentaction.dev, instead of an API token; the Worker no longer needs email secrets.
 
 ### Fixed
 

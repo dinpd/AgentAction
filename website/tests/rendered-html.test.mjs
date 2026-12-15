@@ -309,20 +309,12 @@ test("makes the MCP checker discoverable while retaining recipe access", async (
   assert.equal((await render("/recipes")).status, 200);
 });
 
-test("delivers a valid project inquiry through the server-side Cloudflare email API", async () => {
+test("delivers a valid project inquiry through the Cloudflare email binding", async () => {
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("inquiry-test", `${process.pid}-${Date.now()}`);
   const { handleProjectInquiry } = await import(workerUrl.href);
-  let outbound;
-  const sendRequest = async (input, init) => {
-    outbound = { input: String(input), init };
-    return Response.json({
-      success: true,
-      errors: [],
-      messages: [],
-      result: { delivered: ["info@agentaction.dev"], queued: [], permanent_bounces: [] },
-    });
-  };
+  let message;
+  const EMAIL = { send: async (m) => { message = m; return { messageId: "test-id" }; } };
   const response = await handleProjectInquiry(
     new Request("https://agentaction.dev/api/project-inquiry", {
       method: "POST",
@@ -339,23 +331,16 @@ test("delivers a valid project inquiry through the server-side Cloudflare email 
         startedAt: Date.now() - 5000,
       }),
     }),
-    {
-      CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
-      CLOUDFLARE_EMAIL_API_TOKEN: "runtime-only-token",
-    },
-    sendRequest,
+    { EMAIL },
   );
 
   assert.equal(response.status, 200);
   const responseBody = await response.json();
   assert.deepEqual(responseBody, { received: true });
-  assert.equal(outbound.input, `https://api.cloudflare.com/client/v4/accounts/${"a".repeat(32)}/email/sending/send`);
-  assert.equal(outbound.init.method, "POST");
-  assert.equal(outbound.init.headers.authorization, "Bearer runtime-only-token");
-  const message = JSON.parse(outbound.init.body);
+  assert.deepEqual(message.from, { email: "website@agentaction.dev", name: "AgentAction website" });
   assert.equal(message.to, "info@agentaction.dev");
-  assert.equal(message.from.address, "website@agentaction.dev");
-  assert.equal(message.reply_to.address, "ada@example.com");
+  assert.deepEqual(message.replyTo, { email: "ada@example.com", name: "Ada Lovelace" });
+  assert.equal(message.subject, "[Project inquiry] prototype: Ada Lovelace");
   assert.match(message.text, /approve refunds/);
   assert.match(message.text, /\+1 415 555 0142/);
   assert.doesNotMatch(JSON.stringify(responseBody), /ada@example\.com/);
@@ -366,14 +351,7 @@ test("rejects abusive and invalid project inquiries before email delivery", asyn
   workerUrl.searchParams.set("inquiry-rejection-test", `${process.pid}-${Date.now()}`);
   const { handleProjectInquiry } = await import(workerUrl.href);
   let sendCount = 0;
-  const env = {
-    CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
-    CLOUDFLARE_EMAIL_API_TOKEN: "runtime-only-token",
-  };
-  const sendRequest = async () => {
-    sendCount += 1;
-    return Response.json({ success: true });
-  };
+  const env = { EMAIL: { send: async () => { sendCount += 1; return { messageId: "x" }; } } };
   const validBody = {
     name: "Grace Hopper",
     email: "grace@example.com",
@@ -394,12 +372,12 @@ test("rejects abusive and invalid project inquiries before email delivery", asyn
     },
   );
 
-  assert.equal((await handleProjectInquiry(request(validBody, "https://attacker.example"), env, sendRequest)).status, 403);
-  assert.equal((await handleProjectInquiry(request({ ...validBody, website: "https://spam.example" }), env, sendRequest)).status, 400);
-  assert.equal((await handleProjectInquiry(request({ ...validBody, phone: "not a phone" }), env, sendRequest)).status, 400);
-  assert.equal((await handleProjectInquiry(request({ ...validBody, name: "Grace\nBcc: attacker@example.com" }), env, sendRequest)).status, 400);
-  assert.equal((await handleProjectInquiry(request({ ...validBody, startedAt: Date.now() }), env, sendRequest)).status, 400);
-  assert.equal((await handleProjectInquiry(request({ ...validBody, project: "x".repeat(17_000) }), env, sendRequest)).status, 413);
+  assert.equal((await handleProjectInquiry(request(validBody, "https://attacker.example"), env)).status, 403);
+  assert.equal((await handleProjectInquiry(request({ ...validBody, website: "https://spam.example" }), env)).status, 400);
+  assert.equal((await handleProjectInquiry(request({ ...validBody, phone: "not a phone" }), env)).status, 400);
+  assert.equal((await handleProjectInquiry(request({ ...validBody, name: "Grace\nBcc: attacker@example.com" }), env)).status, 400);
+  assert.equal((await handleProjectInquiry(request({ ...validBody, startedAt: Date.now() }), env)).status, 400);
+  assert.equal((await handleProjectInquiry(request({ ...validBody, project: "x".repeat(17_000) }), env)).status, 413);
   assert.equal(sendCount, 0);
 });
 
@@ -423,11 +401,7 @@ test("returns a private, retryable error when inquiry delivery fails", async () 
         startedAt: Date.now() - 5000,
       }),
     }),
-    {
-      CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
-      CLOUDFLARE_EMAIL_API_TOKEN: "runtime-only-token",
-    },
-    async () => Response.json({ success: false }, { status: 503 }),
+    { EMAIL: { send: async () => { throw Object.assign(new Error("boom"), { code: "E_SENDER_NOT_VERIFIED" }); } } },
   );
 
   assert.equal(response.status, 503);
@@ -439,7 +413,6 @@ test("fails closed before delivery when Cloudflare email configuration is missin
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("inquiry-config-test", `${process.pid}-${Date.now()}`);
   const { handleProjectInquiry } = await import(workerUrl.href);
-  let sendCount = 0;
   const response = await handleProjectInquiry(
     new Request("https://agentaction.dev/api/project-inquiry", {
       method: "POST",
@@ -457,14 +430,10 @@ test("fails closed before delivery when Cloudflare email configuration is missin
       }),
     }),
     {},
-    async () => {
-      sendCount += 1;
-      return Response.json({ success: true });
-    },
   );
 
   assert.equal(response.status, 503);
-  assert.equal(sendCount, 0);
+  assert.deepEqual(await response.clone().json(), { error: "Project inquiries are temporarily unavailable" });
   assert.doesNotMatch(JSON.stringify(await response.json()), /dorothy@example\.com/);
 });
 
