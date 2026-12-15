@@ -30,33 +30,34 @@ runs `npm ci`, `npm run lint`, `npm test` and then `npx wrangler deploy
 - `CLOUDFLARE_API_TOKEN`: token that can edit Workers scripts in the account.
 - `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID.
 
-## Worker secrets (project inquiry and research download forms)
+## Email (project inquiry and research download forms)
 
 The Worker sends mail from `website@agentaction.dev` to `info@agentaction.dev`
-through the Cloudflare Email API and reads both values from `env`. Without them
-the endpoints return `503 {"error":"Project inquiries are temporarily
-unavailable"}`; nothing crashes. Set them once; deploys keep them:
+through the Cloudflare Email Service `send_email` Workers binding (`env.EMAIL`,
+declared in `localBindingConfig` in `vite.config.ts`). The binding is locked to
+the single destination `info@agentaction.dev` and the sender
+`website@agentaction.dev`. `agentaction.dev` is onboarded for Email Sending.
+No secrets are needed. If the binding is missing the endpoints return
+`503 {"error":"Project inquiries are temporarily unavailable"}`; nothing
+crashes.
+
+If `CLOUDFLARE_EMAIL_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID` secrets were ever set
+on the Worker, they are unused and can be deleted:
 
 ```sh
-npx wrangler secret put CLOUDFLARE_EMAIL_API_TOKEN --name agentaction-site
-npx wrangler secret put CLOUDFLARE_ACCOUNT_ID --name agentaction-site
+npx wrangler secret delete CLOUDFLARE_EMAIL_API_TOKEN --name agentaction-site
+npx wrangler secret delete CLOUDFLARE_ACCOUNT_ID --name agentaction-site
 ```
-
-`CLOUDFLARE_ACCOUNT_ID` is set as a secret rather than a var because the
-generated config has an empty `vars` block (`--keep-vars` also protects
-dashboard vars). It must be the 32-character hex account ID.
 
 ## Custom domain
 
 `agentaction.dev` is the Worker's custom domain (`routes` in
 `localBindingConfig` in `vite.config.ts`), so every deploy keeps it. It
-previously pointed to OpenAI Sites. The deploy job's "Free agentaction.dev" step
-did the one-time cutover: when the hostname is not yet this Worker's custom
-domain, it logs the apex `A`/`AAAA`/`CNAME` records, uploads them as the
-`previous-apex-dns-records` artifact (90 days) and deletes them, and
-`wrangler deploy` then creates the custom domain. It refuses to take the
-hostname from another Worker. Once the domain is attached the step does nothing.
-There is no `www` record.
+previously pointed to OpenAI Sites. The one-time cutover was finished by hand in the Cloudflare dashboard: the two apex `A` records were
+deleted and the custom domain was added to the Worker, because the CI token
+lacks DNS edit permission. The deploy job's "Free agentaction.dev" step is now a
+no-op guard that confirms the hostname is attached to this Worker (it refuses
+to take it from another Worker). There is no `www` record.
 
 Rollback: remove the custom domain from the Worker (dashboard: Workers &
 Pages > agentaction-site > Settings > Domains & Routes), remove the `routes`

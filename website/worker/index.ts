@@ -7,8 +7,7 @@ export { handleResearchDownload } from "./research-download";
 interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
-  CLOUDFLARE_ACCOUNT_ID?: string;
-  CLOUDFLARE_EMAIL_API_TOKEN?: string;
+  EMAIL?: EmailBinding;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -30,7 +29,24 @@ interface ProjectInquiry {
   startedAt: number;
 }
 
-type SendRequest = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+interface EmailAddress {
+  email: string;
+  name: string;
+}
+
+interface EmailMessage {
+  from: EmailAddress;
+  to: string;
+  replyTo?: EmailAddress | string;
+  subject: string;
+  text: string;
+  html?: string;
+}
+
+// Cloudflare Email Service `send_email` Workers binding (see DEPLOY.md).
+interface EmailBinding {
+  send(message: EmailMessage): Promise<{ messageId: string }>;
+}
 
 const PROJECT_INBOX = "info@agentaction.dev";
 const PROJECT_SENDER = "website@agentaction.dev";
@@ -97,8 +113,7 @@ function parseInquiry(value: unknown): ProjectInquiry | null {
 
 export async function handleProjectInquiry(
   request: Request,
-  env: Env,
-  sendRequest: SendRequest = fetch,
+  env: Pick<Env, "EMAIL">,
 ): Promise<Response> {
   const requestUrl = new URL(request.url);
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -128,9 +143,7 @@ export async function handleProjectInquiry(
     return json({ error: "Check the form and try again" }, 400);
   }
 
-  const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim() ?? "";
-  const apiToken = env.CLOUDFLARE_EMAIL_API_TOKEN?.trim() ?? "";
-  if (!/^[a-f0-9]{32}$/i.test(accountId) || !apiToken) {
+  if (!env.EMAIL) {
     return json({ error: "Project inquiries are temporarily unavailable" }, 503);
   }
 
@@ -162,33 +175,14 @@ export async function handleProjectInquiry(
     <p>${escapeHtml(inquiry.project).replace(/\n/g, "<br>")}</p>`;
 
   try {
-    const delivery = await sendRequest(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/email/sending/send`,
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${apiToken}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          to: PROJECT_INBOX,
-          from: { address: PROJECT_SENDER, name: "AgentAction website" },
-          reply_to: { address: inquiry.email, name: inquiry.name },
-          subject: `[Project inquiry] ${inquiry.stage}: ${inquiry.name}`,
-          text,
-          html,
-        }),
-      },
-    );
-
-    if (!delivery.ok) {
-      return json({ error: "We could not send your note. Please try again." }, 503);
-    }
-
-    const result = await delivery.json().catch(() => null) as { success?: boolean } | null;
-    if (!result?.success) {
-      return json({ error: "We could not send your note. Please try again." }, 503);
-    }
+    await env.EMAIL.send({
+      from: { email: PROJECT_SENDER, name: "AgentAction website" },
+      to: PROJECT_INBOX,
+      replyTo: { email: inquiry.email, name: inquiry.name },
+      subject: `[Project inquiry] ${inquiry.stage}: ${inquiry.name}`,
+      text,
+      html,
+    });
   } catch {
     return json({ error: "We could not send your note. Please try again." }, 503);
   }

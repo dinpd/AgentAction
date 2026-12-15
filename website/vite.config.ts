@@ -22,6 +22,14 @@ const localBindingConfig = {
   // worker/index.ts reads env.ASSETS and env.IMAGES.
   assets: { binding: "ASSETS" },
   images: { binding: "IMAGES" },
+  // Project inquiry and research download mail (Cloudflare Email Service).
+  send_email: [
+    {
+      name: "EMAIL",
+      destination_address: "info@agentaction.dev",
+      allowed_sender_addresses: ["website@agentaction.dev"],
+    },
+  ],
   d1_databases: d1
     ? [
         {
