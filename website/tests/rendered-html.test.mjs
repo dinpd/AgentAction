@@ -1194,9 +1194,9 @@ test("publishes the catch-up Issue 08 with accurate dates, scoped Landscape evid
   for (const anchor of ['new', 'research', 'vector', 'watch']) assert.ok(html.includes(`id="${anchor}"`));
   const landscape = (await (await render('/landscape')).text()).replaceAll('<!-- -->', '');
   assert.match(landscape, /Agent Auth \(AAuth\)/);
-  assert.match(landscape, /Charter approved/);
-  assert.match(landscape, /Charter approval is not a final protocol or certification/);
-  assert.match(landscape, /The AAuth entry was reviewed November 30, 2026/);
+  assert.match(landscape, /WG draft 00/);
+  assert.match(landscape, /Not a final protocol or certification/);
+  assert.match(landscape, /The AAuth entry was reviewed December 15, 2026/);
   assert.match(landscape, /Other selected catalog and standards entries were reviewed November 13, 2026/);
   assert.match(landscape, /<h2 id="findings-title">Findings<\/h2>/);
   assert.match(landscape, /<h2 id="projects-title">Projects<\/h2>/);
@@ -1233,7 +1233,7 @@ test("publishes Issue 09 with accurate availability, metadata and discovery", as
   for (const anchor of ['new', 'research', 'vector', 'watch']) assert.ok(html.includes(`id="${anchor}"`));
 
   const landscape = (await (await render('/landscape')).text()).replaceAll('<!-- -->', '');
-  for (const term of ['Salesforce · reviewed December 4, 2026', 'Akamai · reviewed December 4, 2026', 'CrowdStrike · reviewed December 4, 2026', 'Employee-delegated access scheduled December 8', 'Purchase availability planned Q1 2027', 'The AAuth entry was reviewed November 30, 2026']) assert.ok(landscape.includes(term), `missing scoped Landscape evidence ${term}`);
+  for (const term of ['Salesforce · reviewed December 4, 2026', 'Akamai · reviewed December 4, 2026', 'CrowdStrike · reviewed December 4, 2026', 'Employee-delegated access scheduled December 8', 'Purchase availability planned Q1 2027', 'The AAuth entry was reviewed December 15, 2026']) assert.ok(landscape.includes(term), `missing scoped Landscape evidence ${term}`);
 });
 
 
@@ -1284,5 +1284,5 @@ test("publishes Issue 10 with bounded claims and consistent site discovery", asy
   assert.match(sitemap, /<lastmod>2026-12-11/);
 
   const landscape = (await (await render('/landscape')).text()).replaceAll('<!-- -->', '');
-  for (const term of ['Immuta · reviewed December 11, 2026', 'Saviynt · reviewed December 11, 2026', 'Anthropic · reviewed December 11, 2026', 'Authorization Connect is private preview', 'Generally available within Zuma since December 7', 'WAG remains an individual IETF draft', 'Salesforce · reviewed December 4, 2026', 'The AAuth entry was reviewed November 30, 2026']) assert.ok(landscape.includes(term), `missing scoped Landscape evidence ${term}`);
+  for (const term of ['Immuta · reviewed December 11, 2026', 'Saviynt · reviewed December 11, 2026', 'Anthropic · reviewed December 11, 2026', 'Authorization Connect is private preview', 'Generally available within Zuma since December 7', 'WAG remains an individual IETF draft', 'Salesforce · reviewed December 4, 2026', 'The AAuth entry was reviewed December 15, 2026']) assert.ok(landscape.includes(term), `missing scoped Landscape evidence ${term}`);
 });

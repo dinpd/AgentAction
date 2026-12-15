@@ -525,7 +525,7 @@ const standards: [string, string, string, string, string?][] = [
   ["Transaction Tokens", "IETF", "WG draft 11", "Carries identity and authorization context for a transaction within one trust domain.", "https://datatracker.ietf.org/doc/draft-ietf-oauth-transaction-tokens/11/"],
   ["COSE Receipts", "IETF", "WG draft", "Merkle inclusion proofs. Proves this was logged, not this was authorized"],
   ["WIMSE workload identity", "IETF", "WG drafts, no RFC yet", "Architecture stabilizing, nothing normative shipped"],
-  ["Agent Auth (AAuth)", "OpenID Foundation", "Charter approved", "Reviewed November 30, 2026. Working group announced November 24 for agent identity, delegation and supervision across trust domains. Charter approval is not a final protocol or certification.", "https://openid.net/announcing-the-agent-auth-aauth-working-group/"],
+  ["Agent Auth (AAuth)", "OpenID Foundation", "WG draft 00", "Reviewed December 15, 2026. Moved from the IETF individual draft to the OpenID Foundation working group, which published AAuth Protocol 1.0 draft 00 on December 6, 2026. The charter lists six specifications, with the Protocol Implementers Draft targeted for Q2 2027. Not a final protocol or certification.", "https://openid.net/wg/aauth/"],
   ["NIST agent IAM design tenets", "NIST", "Proposed guidance", "Ten initial design principles for risk-based agent identity and authorization.", "https://www.nist.gov/blogs/cybersecurity-insights/design-tenets-agent-identity-management-systems"],
   ["AI Identity Management System (AIMS)", "IETF", "WG draft 01", "Guidance on combining workload identity, OAuth and shared security signals for agents.", "https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/01/"],
   ["Mission-Bound Authorization for OAuth 2.0", "IETF", "Individual draft 02", "Proposes tying an approved task and its limits to later token issuance.", "https://datatracker.ietf.org/doc/draft-mcguinness-oauth-mission/02/"],
@@ -624,7 +624,7 @@ export default function LandscapePage() {
           Maintained by AgentAction, which is listed in the independent tier
           below. Immuta, Saviynt, and Anthropic entries were reviewed December 11, 2026.
           CrowdStrike, Salesforce, and Akamai entries were reviewed December 4, 2026.
-          The AAuth entry was reviewed November 30, 2026.
+          The AAuth entry was reviewed December 15, 2026.
           The Entra row, Okta gateway entry, and AgentCore harness entry were reviewed November 20, 2026.
           Other selected catalog and standards entries were reviewed November 13, 2026.
           Other capability-map rows and NVIDIA entries were reviewed September 29, 2026.
