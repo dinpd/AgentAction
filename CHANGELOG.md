@@ -31,7 +31,7 @@
 
 - Additive prerelease. Existing manifests, routes and receipts are unchanged unless `aauth.mode` is `optional` or `required`; the schema gains an optional `aauth` block and `sign_provider_receipt_jws` an optional `agent_jkt` argument. No migration.
 - The feature tracks AAuth Protocol 1.0 draft 00 and OpenID Signature Keys 1.0 draft 00, so wire details may change. Only agent tokens are supported: no person, auth or resource tokens, Person Server mission checks, deferred responses, discovery metadata, other Signature-Key schemes, replay cache or revocation. Express and FastAPI provider middleware do not check `cnf.jkt` yet; use the Python verifier or CLI.
-- `mission_s256` in a receipt is declared by the agent and not verified by a Person Server. Provider metadata is fetched only from configured HTTPS origins with a 5 second timeout and 64 KiB limit and cached for 5 minutes, and an expired cache entry is reused for up to an hour while the provider is unreachable.
+- `mission_s256` in a receipt is declared by the agent and not verified by a Person Server. Provider metadata and the key set it names are fetched only from configured HTTPS origins, with a 5 second timeout and 64 KiB limit, and cached for 5 minutes. While a provider is unreachable, an expired entry is reused for up to an hour and the gateway retries at most once a minute.
 - Install artifacts from the v0.63.0-rc.1 GitHub prerelease. npm packages keep independent versions; no PyPI or npm registry publication is implied.
 
 ## 0.62.0 - 2026-12-14

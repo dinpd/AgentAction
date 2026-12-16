@@ -496,7 +496,7 @@ async function verifyRaw(key: CryptoKey, alg: AAuthAlg, signature: Uint8Array, d
 // Agent provider discovery (AAuth 11.2, 11.4; SigKeys 3.9)
 // ---------------------------------------------------------------------------
 
-type ProviderKeys = { keys: unknown[]; fetchedAt: number };
+type ProviderKeys = { keys: unknown[]; fetchedAt: number; jwksOrigin: string; lastAttemptAt?: number };
 const providerCache = new Map<string, ProviderKeys>();
 
 export function resetAAuthCache(): void {
@@ -543,7 +543,12 @@ async function fetchLimitedJson(url: string, deps: AAuthDeps): Promise<Record<st
   return parsed as Record<string, unknown>;
 }
 
-async function discoverProviderKeys(issuer: string, deps: AAuthDeps, now: number): Promise<ProviderKeys> {
+async function discoverProviderKeys(
+  issuer: string,
+  trustedProviders: string[],
+  deps: AAuthDeps,
+  now: number,
+): Promise<ProviderKeys> {
   let metadata: Record<string, unknown>;
   try {
     metadata = await fetchLimitedJson(`${issuer}/.well-known/${AGENT_DWK}`, deps);
@@ -566,6 +571,10 @@ async function discoverProviderKeys(issuer: string, deps: AAuthDeps, now: number
   if (jwksUri.protocol !== "https:" || jwksUri.username || jwksUri.password) {
     throw signatureError("invalid_key", "agent provider jwks_uri must be an https URL without credentials");
   }
+  // The JWKS may live on another trusted provider origin, never on an arbitrary one (an explicit port changes the origin).
+  if (!trustedProviders.includes(jwksUri.origin)) {
+    throw signatureError("invalid_key", "agent provider jwks_uri must be on a trusted agent provider origin");
+  }
   let jwks: Record<string, unknown>;
   try {
     jwks = await fetchLimitedJson(jwksUri.toString(), deps);
@@ -573,7 +582,7 @@ async function discoverProviderKeys(issuer: string, deps: AAuthDeps, now: number
     throw signatureError("unknown_key", `agent provider JWKS could not be fetched: ${(error as Error).message}`);
   }
   if (!Array.isArray(jwks.keys)) throw signatureError("unknown_key", "agent provider JWKS has no keys array");
-  const entry = { keys: jwks.keys, fetchedAt: now };
+  const entry = { keys: jwks.keys, fetchedAt: now, jwksOrigin: jwksUri.origin };
   providerCache.set(issuer, entry);
   while (providerCache.size > CACHE_MAX_ENTRIES) {
     const oldest = providerCache.keys().next().value as string;
@@ -588,23 +597,41 @@ function keyForKid(entry: ProviderKeys, kid: string): Record<string, unknown> | 
     Boolean(key) && typeof key === "object" && (key as Record<string, unknown>).kid === kid);
 }
 
-async function resolveProviderKey(issuer: string, kid: string, deps: AAuthDeps, now: number): Promise<Record<string, unknown>> {
+async function resolveProviderKey(
+  issuer: string,
+  kid: string,
+  trustedProviders: string[],
+  deps: AAuthDeps,
+  now: number,
+): Promise<Record<string, unknown>> {
   let entry = providerCache.get(issuer);
-  if (!entry || now - entry.fetchedAt >= CACHE_TTL_MS) {
+  const backedOff = (cached: ProviderKeys): boolean =>
+    cached.lastAttemptAt !== undefined && now - cached.lastAttemptAt < REFRESH_FLOOR_MS;
+  if (!entry || (now - entry.fetchedAt >= CACHE_TTL_MS && !(backedOff(entry) && now - entry.fetchedAt < CACHE_STALE_MS))) {
     try {
-      entry = await discoverProviderKeys(issuer, deps, now);
+      entry = await discoverProviderKeys(issuer, trustedProviders, deps, now);
     } catch (error) {
       // Reuse a recently expired key set when the provider is unreachable (AAuth 11.4).
       const stale = providerCache.get(issuer);
       const unreachable = error instanceof AAuthError && error.code === "unknown_key";
       if (!stale || !unreachable || now - stale.fetchedAt >= CACHE_STALE_MS) throw error;
+      stale.lastAttemptAt = now;
       entry = stale;
     }
   }
+  // The cache is shared across configs, so re-check the origin for every entry that is about to be used.
+  if (!trustedProviders.includes(entry.jwksOrigin)) {
+    throw signatureError("invalid_key", "agent provider jwks_uri must be on a trusted agent provider origin");
+  }
   let key = keyForKid(entry, kid);
-  if (!key && now - entry.fetchedAt >= REFRESH_FLOOR_MS) {
-    // One refresh per minute at most on an unknown kid.
-    entry = await discoverProviderKeys(issuer, deps, now);
+  if (!key && now - Math.max(entry.fetchedAt, entry.lastAttemptAt ?? 0) >= REFRESH_FLOOR_MS) {
+    // One refresh per minute at most on an unknown kid, counting failed attempts.
+    try {
+      entry = await discoverProviderKeys(issuer, trustedProviders, deps, now);
+    } catch (error) {
+      if (error instanceof AAuthError && error.code === "unknown_key") entry.lastAttemptAt = now;
+      throw error;
+    }
     key = keyForKid(entry, kid);
   }
   if (!key) throw signatureError("unknown_key", `agent provider has no key with kid ${kid}`);
@@ -668,7 +695,7 @@ async function verifyAgentToken(
     throw signatureError("invalid_jwt", "agent token has no cnf.jwk claim");
   }
 
-  const providerKey = await resolveProviderKey(issuer, kid, deps, nowSeconds * 1000);
+  const providerKey = await resolveProviderKey(issuer, kid, config.trusted_agent_providers, deps, nowSeconds * 1000);
   const provider = validateJwk(providerKey, config, "agent provider key");
   if (provider.alg !== headerAlg) throw signatureError("invalid_jwt", "agent token alg does not match the provider key alg");
   const verifyKey = await importPublicKey(provider.jwk, provider.alg, "agent provider key");

@@ -6431,6 +6431,92 @@ test("AAuth fails closed on agent provider metadata problems and unknown token t
   }
 });
 
+test("AAuth rejects a jwks_uri outside the trusted agent provider origins without fetching it", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const { env, ctx } = await aauthEnv(aauthManifest());
+    const valid = fixtureRequest(aauthCase("valid_ed25519").request);
+    for (const jwksUri of ["https://keys.untrusted.example/jwks.json", "https://agents.aauth-fixture.example:8443/jwks.json"]) {
+      resetAAuthCache();
+      provider.calls.length = 0;
+      provider.metadata.jwks_uri = jwksUri;
+      const rejected = await send(env, ctx, valid.clone());
+      assert.equal(rejected.body.error, "invalid_key", jwksUri);
+      assert.equal(rejected.status, 401);
+      assert.deepEqual(provider.calls, [AAUTH.agent_provider.metadata_url]);
+    }
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth accepts a jwks_uri on a different trusted agent provider origin", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const keysOrigin = "https://keys.aauth-fixture.example";
+    const { env, ctx } = await aauthEnv(aauthManifest({
+      trusted_agent_providers: [...AAUTH.aauth_config.trusted_agent_providers, keysOrigin],
+    }));
+    provider.metadata.jwks_uri = `${keysOrigin}/jwks.json`;
+    provider.respond = (url) => (url === `${keysOrigin}/jwks.json` ? Response.json(provider.jwks) : undefined);
+    const response = await send(env, ctx, fixtureRequest(aauthCase("valid_ed25519").request));
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.deepEqual(provider.calls, [AAUTH.agent_provider.metadata_url, `${keysOrigin}/jwks.json`]);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth rechecks the cached jwks origin against each config's trusted providers", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const keysOrigin = "https://keys.aauth-fixture.example";
+    const wide = await aauthEnv(aauthManifest({
+      trusted_agent_providers: [...AAUTH.aauth_config.trusted_agent_providers, keysOrigin],
+    }));
+    const narrow = await aauthEnv(aauthManifest());
+    provider.metadata.jwks_uri = `${keysOrigin}/jwks.json`;
+    provider.respond = (url) => (url === `${keysOrigin}/jwks.json` ? Response.json(provider.jwks) : undefined);
+    const valid = fixtureRequest(aauthCase("valid_ed25519").request);
+    assert.equal((await send(wide.env, wide.ctx, valid.clone())).status, 200);
+    const calls = provider.calls.length;
+    const rejected = await send(narrow.env, narrow.ctx, valid.clone());
+    assert.equal(rejected.status, 401);
+    assert.equal(rejected.body.error, "invalid_key");
+    assert.equal(provider.calls.length, calls);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth backs off after a failed key refresh", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const { env, ctx } = await aauthEnv(aauthManifest());
+    const url = "https://gateway.example.com/authorize";
+    const at = async (seconds: number): Promise<{ status: number; body: any }> => {
+      Date.now = () => AAUTH_NOW_MS + seconds * 1_000;
+      return send(env, ctx, await signAAuthRequest("ed25519", { url, body: aauthBody, created: AAUTH.now + seconds }));
+    };
+    assert.equal((await at(0)).status, 200);
+    assert.equal(provider.calls.length, 2);
+
+    provider.respond = () => new Response("down", { status: 503 });
+    // Past the 5 minute TTL: one failed attempt, then stale keys serve every request for the next minute.
+    for (const seconds of [400, 410, 430, 455]) {
+      const response = await at(seconds);
+      assert.equal(response.status, 200, `t+${seconds}: ${JSON.stringify(response.body)}`);
+    }
+    assert.equal(provider.calls.length, 3);
+    assert.equal((await at(465)).status, 200);
+    assert.equal(provider.calls.length, 4);
+    assert.equal((await at(470)).status, 200);
+    assert.equal(provider.calls.length, 4);
+  } finally {
+    provider.restore();
+  }
+});
+
 test("AAuth thumbprints match RFC 8037 and the independently generated vectors", async () => {
   assert.equal(
     await jwkThumbprint({ crv: "Ed25519", kty: "OKP", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", alg: "Ed25519" }),

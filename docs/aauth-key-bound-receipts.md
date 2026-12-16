@@ -47,7 +47,7 @@ aauth:
 | Field | Meaning |
 |---|---|
 | `mode` | `off` skips all AAuth handling. `optional` verifies a request that presents a `Signature-Key` header and lets an unsigned request through without key binding. `required` rejects an unsigned request. |
-| `trusted_agent_providers` | The only agent providers whose agent tokens are accepted. Metadata and keys are fetched only from these origins. AAuth 11.1.1 defines a server identifier as scheme and host only, so ports are not allowed. |
+| `trusted_agent_providers` | The only agent providers whose agent tokens are accepted. Metadata is fetched only from these origins, and the `jwks_uri` it names must also be on one of these origins (not necessarily the issuer's own). AAuth 11.1.1 defines a server identifier as scheme and host only, so ports are not allowed. |
 | `agent_mapping` | Maps an AAuth agent identifier (AAuth 5.2) to the manifest agent id used for policy. An unmapped agent is refused. |
 | `allowed_algs` | Accepted signature algorithms for agent tokens, provider keys and the agent's request key. Only fully specified `Ed25519` and `ES256` exist; the polymorphic `EdDSA` is always refused (SigKeys 3.4). |
 | `signature_window_seconds` | How old the signature's `created` time may be (AAuth 11.3.4). |
