@@ -189,6 +189,10 @@ Useful targets:
 - OpenID Foundation AI Identity Management Community Group: contribute the
   distinction between agent identity, delegated user identity, and
   action-level authority.
+- OpenID Foundation AAuth Working Group: contribute to the Supervision, R3, and
+  Budgets specifications. AgentAction offers action-bound, provider-verifiable
+  authorization evidence and conformance vectors, complementary to AAuth's
+  identity and token layer.
 - NIST AI Agent Standards Initiative: publish an AgentAction response describing
   identification, authorization, auditing, non-repudiation, prompt-injection
   controls, JIT grants, and execution receipts.

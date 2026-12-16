@@ -2,7 +2,7 @@
 
 **Status:** Experimental research and interoperability guidance
 
-**Last reviewed:** 2026-08-18
+**Last reviewed:** 2026-12-15
 
 **Scope:** Agent identity, delegation, runtime authorization, action-bound
 evidence, provider enforcement, and execution closure
@@ -35,6 +35,8 @@ standardized.
 | Approval and MCP mapping | AuthZEN AARP and COAZ | Adopted drafts | Represent prerequisites such as approval and map MCP calls into subject/action/resource/context |
 | MCP connection and method authorization | MCP 2026-07-28 and MCP Authorization | Protocol specification | OAuth discovery, token acquisition, resource indicators, audience binding, stateless method routing, and extension-aware tasks |
 | Agent-to-agent interaction | A2A 1.0 | Stable protocol specification | Exchange agent cards, messages, artifacts, and task state while keeping action authority independently enforceable |
+| Agent identity and proof of possession | OpenID Foundation AAuth Protocol 1.0 (draft 00): signed requests, agent and auth tokens bound by `cnf.jwk` | Adopted draft | Identify the agent and bind each request to its key; AAuth does not bind action-level evidence |
+| Delegation and runtime authorization | AAuth missions, Person Server permission endpoint, call chaining via `upstream_token` | Adopted draft | Mission approval and per-hop evaluation at the Person Server; AAuth does not enforce approved tools |
 | Request integrity | HTTP Message Signatures (RFC 9421) | Established | Bind method, target, selected headers, and content digest |
 | Signed authorization evidence | WIMSE Authorization Evidence; Authorization Receipts for High-Risk Agent Actions | Exploratory individual drafts | Adjacent proposals for exact-action authorization evidence, approval, consumption, and durable verification |
 | Evidence transparency | COSE Receipts (RFC 9942); SCITT Architecture (RFC 9943) | Established proposed standards | Optionally register signed evidence in an append-only transparency service without changing the underlying action semantics |
@@ -61,11 +63,11 @@ uses these fields as a concrete comparison point.
 | `agent_id` | OAuth `client_id`; WIMSE Agent Identifier | Ambiguous without profile | A registered agent application and an executing workload must not share one overloaded identifier |
 | `agent_app_id` | A2A Agent Card identity; W3C agent metadata/declaration proposals | Exploratory mapping | No broadly adopted application-identity schema exists |
 | `runtime_id` | SPIFFE ID; WIMSE Workload Identifier | Direct concept | Define how credential or attestation evidence is referenced and refreshed |
-| `delegation_id` | RFC 8693 `act`; OAuth identity chaining | Compatible extension | An actor chain identifies hops but does not prove authority attenuation |
+| `delegation_id` | RFC 8693 `act`; OAuth identity chaining; AAuth `upstream_token` (AAuth removed `act` and keeps the chain at the Person Server, Appendix C.1.11) | Compatible extension | An actor chain identifies hops but does not prove authority attenuation; under AAuth the resource sees no chain |
 | `delegation_attenuation` | Delegation-chain and authorization-lineage proposals | Gap / profile work | Verifiers need explicit comparison rules and failure semantics |
 | `task_id`, `job_id`, `case_id` | AuthZEN context; Transaction Token transaction context | Extension | Common names and disclosure rules vary by domain |
 | `audience` | JWT `aud`; OAuth Resource Indicators; MCP protected-resource URI | Direct concept | Canonical provider/resource URI comparison must be exact |
-| `tool`, `action`, `resource` | AuthZEN subject/action/resource/context; RAR `authorization_details`; COAZ MCP mapping | Strong composition point | Tool schemas need stable identifiers and parameter-sensitive resource mapping |
+| `tool`, `action`, `resource` | AuthZEN subject/action/resource/context; RAR `authorization_details`; COAZ MCP mapping; AAuth R3 operations | Strong composition point | Tool schemas need stable identifiers and parameter-sensitive resource mapping; AAuth rejects RAR as combinatorially explosive (Appendix C.3.5) in favor of R3 |
 | `action_digest` | HTTP Message Signatures content digest; WIMSE Permit `binding_request_hash`; high-risk receipt `action_hash` | Strong overlap | Canonical MCP/HTTP action bytes and digest coverage require a shared profile |
 | `canonicalization` | JCS-style canonical JSON or signed-message component rules | Gap / profile work | Algorithm/version agility and ambiguous numeric/Unicode inputs need test vectors |
 | `policy_id`, `policy_hash` | AuthZEN context/decision metadata; high-risk receipt policy commitment | Compatible extension | Decide what is public, immutable, and safe to disclose to a provider |
@@ -75,6 +77,35 @@ uses these fields as a concrete comparison point.
 | `idempotency_key` | Application idempotency; authorization-evidence consumption | Profile work | Replay prevention requires provider-side atomic state, not only a signed value |
 | `issued_at`, `expires_at` | JWT `iat` / `exp`; OAuth token lifetime | Direct concept | Maximum lifetime and clock-skew rules should be profile-specific |
 | signed envelope | JWS/JWKS; COSE/SCITT; HTTP Message Signatures | Multiple established building blocks | An interoperability profile should choose at least one mandatory envelope |
+
+## AAuth Crosswalk
+
+AAuth Protocol 1.0 draft 00 (December 6, 2026) is published by the
+[OpenID Foundation AAuth Working Group](https://openid.net/wg/aauth/). It
+replaced the IETF individual draft `draft-hardt-oauth-aauth-protocol`. Every
+agent request is signed with HTTP Message Signatures and a `Signature-Key`
+header, so no credential is a bearer credential. The charter also lists
+Supervision, HTTP Signature Keys, Events, Rich Resource Requests (R3), and
+Budgets as separate specifications, with the Protocol Implementers Draft
+targeted for Q2 2027. Everything below maps against draft text that may change.
+
+| AAuth concept | Closest AgentAction field or behavior | Mapping assessment | Remaining interoperability question |
+|---|---|---|---|
+| `mission_s256` (SHA-256 of the approved mission JSON) | `intent_digest`; `job_id` | Compatible extension | A mission digest identifies approved scope, not one exact action; `approved_tools` is not enforced by the protocol (Appendix C.1.10) |
+| Person Server `permission_endpoint`, including deferred `202` responses | `/authorize` and approval requests | Strong overlap | AAuth covers actions no resource governs; the mapping of deferred polling to `REFER` and approval state is not defined |
+| Person Server `audit_endpoint` (signed record sent by the agent; requires a mission) | Audit events and provider-verified execution closure | Partial overlap | An agent-reported record is not provider-verified; closure is written by the provider that executed the action |
+| Auth token `cnf.jwk` key binding | None yet; AgentAction evidence is not bound to an agent key | Gap | Evidence should carry or reference the agent key so a verifier can check that the signing agent is the authorized agent |
+| Supervision (chartered specification) | Policy evaluation and approval | Profile work | Draft text not yet reviewed against `policy_id`, `approval_id`, and `outcome` |
+| Budgets (chartered specification) | `amount` and budget state in policy evaluation | Profile work | Draft text not yet available |
+| R3 (chartered specification) | `tool`, `action`, `resource` | Profile work | Vocabulary-based operations replace `scope`; parameter-sensitive matching is not defined |
+| Call chaining via `upstream_token`, evaluated at each hop by the Person Server | `delegation_id`; `delegation_attenuation` | Divergent model | The resource sees no chain, so a provider cannot verify attenuation from AAuth tokens alone |
+
+The AAuth charter leaves out of scope how a Person Server or supervisor decides
+to approve, and payment protocols. The protocol draft defines no receipts or
+provider-verified action evidence. AgentAction adds provider-verified,
+exact-action receipts and enforcement of approval decisions at the provider.
+AAuth supplies the agent identity and token layer that those receipts could be
+bound to.
 
 ## Execution Closure Crosswalk
 
@@ -148,6 +179,7 @@ OIDC/OAuth principal and delegation
 - [Signed Authorization-Evidence Records for WIMSE-Authorized AI Agent Actions](https://datatracker.ietf.org/doc/draft-munoz-wimse-authorization-evidence/)
 - [Authorization Receipts for High-Risk Agent Actions](https://datatracker.ietf.org/doc/draft-schrock-ep-authorization-receipts/)
 - [OpenID AuthZEN Authorization API 1.0](https://openid.net/specs/authorization-api-1_0.html)
+- [OpenID Foundation AAuth Working Group](https://openid.net/wg/aauth/) and [AAuth Protocol 1.0 draft 00](https://openid.github.io/aauth-protocol/main.html)
 - [AuthZEN AARP and COAZ working-group drafts](https://openid.net/openid-foundation-advances-authorization-for-the-agent-era-with-new-authzen-working-group-drafts/)
 - [OpenID Shared Signals Framework 1.0](https://openid.net/specs/openid-sharedsignals-framework-1_0-final.html)
 - [SPIFFE standard](https://spiffe.io/docs/latest/spiffe-specs/)
