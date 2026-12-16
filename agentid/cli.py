@@ -38,6 +38,7 @@ from agentid.provider import (
     diff_provider_contracts,
     format_provider_diff,
     import_provider_contract,
+    jwk_thumbprint,
     load_provider_contract,
     provider_contract_from_openapi,
     provider_contract_yaml,
@@ -198,6 +199,14 @@ def main(argv: list[str] | None = None) -> int:
     provider_receipt_parser.add_argument("--approval", help="Expected approval_id.")
     provider_receipt_parser.add_argument("--jit-grant", help="Expected jit_grant_id.")
     provider_receipt_parser.add_argument("--amount", help="Expected amount.")
+    provider_receipt_parser.add_argument(
+        "--expected-agent-jkt",
+        help="Expected RFC 7638 thumbprint of the agent key the receipt must be bound to (cnf.jkt).",
+    )
+    provider_receipt_parser.add_argument(
+        "--agent-jwk",
+        help="Path to the agent's public JWK; its RFC 7638 thumbprint becomes the expected agent key.",
+    )
     provider_receipt_parser.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
 
     args = parser.parse_args(argv)
@@ -411,6 +420,18 @@ def main(argv: list[str] | None = None) -> int:
                 except ProviderContractError as exc:
                     print(f"ERROR: {exc}", file=sys.stderr)
                     return 2
+            expected_agent_jkt = args.expected_agent_jkt
+            if args.agent_jwk:
+                try:
+                    agent_jwk = load_yaml_object(args.agent_jwk, "agent JWK")
+                    agent_jkt = jwk_thumbprint(agent_jwk)
+                except (ProviderContractError, ValueError) as exc:
+                    print(f"ERROR: {exc}", file=sys.stderr)
+                    return 2
+                if expected_agent_jkt is not None and expected_agent_jkt != agent_jkt:
+                    print("ERROR: --expected-agent-jkt does not match the thumbprint of --agent-jwk", file=sys.stderr)
+                    return 2
+                expected_agent_jkt = agent_jkt
             result = verify_provider_receipt(
                 receipt,
                 secret=secret,
@@ -435,6 +456,7 @@ def main(argv: list[str] | None = None) -> int:
                 expected_approval=args.approval,
                 expected_jit_grant=args.jit_grant,
                 expected_amount=args.amount,
+                expected_agent_jkt=expected_agent_jkt,
             )
             if args.json:
                 print(

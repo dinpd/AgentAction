@@ -6,6 +6,7 @@ import test from "node:test";
 import { validateDecisionBasis } from "../src/decision-basis.ts";
 import gateway, { AgentIdJitGrants } from "../src/worker.ts";
 import { digestIntentObservation } from "../../packages/guard/src/intent.ts";
+import { jwkThumbprint, parseSfDictionary, resetAAuthCache, SfToken } from "../src/aauth.ts";
 
 // Lifecycle finalization timestamps use the current clock, unlike the static
 // observation fixtures. Keep their list queries centered on that same clock.
@@ -6044,4 +6045,512 @@ test("the default workspace has its own retained window", async () => {
   const named = await call(env, ctx, "GET", "/tenants/ws-b/audit/events?limit=250", undefined, adminHeaders);
   assert.equal(named.body.events.every((event: any) => event.tenant_id === "ws-b"), true);
   assert.equal((await call(env, ctx, "GET", "/tenants/ws-b/audit/events?tenant_id=ws-a", undefined, adminHeaders)).status, 403);
+});
+
+// ---------------------------------------------------------------------------
+// AAuth key-bound receipts (docs/aauth-key-bound-receipts.md)
+// ---------------------------------------------------------------------------
+
+const AAUTH = JSON.parse(
+  readFileSync(new URL("../../fixtures/aauth-key-bound-receipt-v1/vectors.json", import.meta.url), "utf8"),
+);
+const AAUTH_NOW_MS = AAUTH.now * 1000 + 2_000;
+
+function aauthManifest(overrides: Record<string, unknown> | null = {}): Record<string, unknown> {
+  return {
+    agent: {
+      id: AAUTH.manifest_agent_id,
+      name: "Customer Support Refund Agent",
+      owner: "support-platform-team",
+      environment: "production",
+      purpose: "Handles refund triage",
+      expires_at: "2099-12-31",
+    },
+    tools: [{ name: "zendesk.search_tickets", access: "read", auth_mode: "delegated", approval: "none" }],
+    ...(overrides === null ? {} : { aauth: { ...AAUTH.aauth_config, ...overrides } }),
+  };
+}
+
+async function aauthEnv(manifest: Record<string, unknown>, tenant?: string): Promise<{ env: Record<string, unknown>; ctx: TestContext }> {
+  const receipts = await receiptKeyEnv();
+  const env: Record<string, unknown> = { JIT_GRANTS: new MemoryNamespace(), ...receipts.env };
+  if (tenant) {
+    const manifests = new MemoryManifests();
+    manifests.values.set(tenant, JSON.stringify(manifest));
+    env.AGENTID_MANIFESTS = manifests;
+  } else {
+    env.AGENTID_MANIFEST_JSON = JSON.stringify(manifest);
+  }
+  return { env, ctx: new TestContext() };
+}
+
+type ProviderFetch = {
+  calls: string[];
+  restore(): void;
+  metadata: Record<string, unknown>;
+  jwks: Record<string, unknown>;
+  respond?: (url: string) => Response | undefined;
+};
+
+function installAAuthProvider(): ProviderFetch {
+  resetAAuthCache();
+  const original = globalThis.fetch;
+  const state: ProviderFetch = {
+    calls: [],
+    restore: () => {
+      globalThis.fetch = original;
+      Date.now = realNow;
+    },
+    metadata: structuredClone(AAUTH.agent_provider.metadata),
+    jwks: structuredClone(AAUTH.agent_provider.jwks),
+  };
+  const realNow = Date.now;
+  Date.now = () => AAUTH_NOW_MS;
+  globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+    const url = String(input instanceof Request ? input.url : input);
+    state.calls.push(url);
+    const custom = state.respond?.(url);
+    if (custom) return custom;
+    if (url === AAUTH.agent_provider.metadata_url) return Response.json(state.metadata);
+    if (url === AAUTH.agent_provider.metadata.jwks_uri) return Response.json(state.jwks);
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  return state;
+}
+
+function fixtureRequest(vector: { method: string; url: string; headers: Record<string, string>; body: string }, extra: Record<string, string> = {}): Request {
+  return new Request(vector.url, { method: vector.method, headers: { ...vector.headers, ...extra }, body: vector.body });
+}
+
+async function send(env: Record<string, unknown>, ctx: TestContext, request: Request): Promise<{ status: number; body: any; headers: Headers }> {
+  const response = await gateway.fetch(request, env as never, ctx as never);
+  return { status: response.status, body: await response.json(), headers: response.headers };
+}
+
+function aauthCase(name: string): any {
+  return AAUTH.request_cases.find((entry: { name: string }) => entry.name === name);
+}
+
+async function signAAuthRequest(
+  agentName: "ed25519" | "es256",
+  options: { url: string; body: Record<string, unknown> | string; covered?: string[]; created?: number; token?: string },
+): Promise<Request> {
+  const agent = AAUTH.agents[agentName];
+  const body = typeof options.body === "string" ? options.body : JSON.stringify(options.body);
+  const url = new URL(options.url);
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))).toString("base64");
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    "content-digest": `sha-256=:${digest}:`,
+    "signature-key": `sig=jwt;jwt="${options.token ?? agent.agent_token}"`,
+  };
+  const covered = options.covered ?? ["@method", "@authority", "@path", ...(url.search ? ["@query"] : []), "content-digest", "content-type", "signature-key"];
+  const values: Record<string, string> = {
+    "@method": "POST",
+    "@authority": url.host,
+    "@path": url.pathname,
+    "@query": url.search,
+    ...headers,
+  };
+  const params = `(${covered.map((name) => `"${name}"`).join(" ")});created=${options.created ?? AAUTH.now}`;
+  const base = [...covered.map((name) => `"${name}": ${values[name]}`), `"@signature-params": ${params}`].join("\n");
+  const private_ = agent.private_jwk;
+  const importAlgorithm = agentName === "ed25519" ? { name: "Ed25519" } : { name: "ECDSA", namedCurve: "P-256" };
+  const key = await crypto.subtle.importKey("jwk", private_, importAlgorithm, false, ["sign"]);
+  const signAlgorithm = agentName === "ed25519" ? { name: "Ed25519" } : { name: "ECDSA", hash: "SHA-256" };
+  const signature = Buffer.from(await crypto.subtle.sign(signAlgorithm, key, new TextEncoder().encode(base))).toString("base64");
+  headers["signature-input"] = `sig=${params}`;
+  headers.signature = `sig=:${signature}:`;
+  return new Request(options.url, { method: "POST", headers, body });
+}
+
+const aauthBody = { tool: "zendesk.search_tickets", action: "read", resource: "ticket/123" };
+
+test("AAuth mode off leaves requests and receipts unchanged", async () => {
+  const provider = installAAuthProvider();
+  try {
+    for (const manifest of [aauthManifest(null), aauthManifest({ mode: "off" })]) {
+      const { env, ctx } = await aauthEnv(manifest);
+      const plain = await call(env, ctx, "POST", "/authorize", aauthBody);
+      assert.equal(plain.status, 200);
+      assert.equal(plain.body.aauth, undefined);
+      const garbage = await call(env, ctx, "POST", "/authorize", { ...aauthBody, mission_s256: "kept-as-before" }, {
+        "signature-key": "not a dictionary",
+      });
+      assert.equal(garbage.status, 200);
+      const jws = garbage.body.authorization_receipt.jws as string;
+      const claims = JSON.parse(Buffer.from(jws.split(".")[1], "base64url").toString("utf8"));
+      assert.equal(claims.cnf, undefined);
+      assert.deepEqual(
+        Object.keys(claims.receipt).filter((key) => /jkt|aauth|mission/.test(key)),
+        [],
+      );
+    }
+    assert.deepEqual(provider.calls, []);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth optional mode accepts unsigned requests without key binding but verifies a presented header", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const { env, ctx } = await aauthEnv(aauthManifest({ mode: "optional" }));
+    const unsigned = await call(env, ctx, "POST", "/authorize", { ...aauthBody, mission_s256: "A".repeat(43) });
+    assert.equal(unsigned.status, 200);
+    const claims = JSON.parse(Buffer.from(unsigned.body.authorization_receipt.jws.split(".")[1], "base64url").toString("utf8"));
+    assert.equal(claims.cnf, undefined);
+    assert.equal(claims.receipt.mission_s256, undefined);
+    assert.equal(unsigned.body.aauth, undefined);
+
+    const bad = await call(env, ctx, "POST", "/authorize", aauthBody, { "signature-key": "sig=jwt;jwt=\"nope\"" });
+    assert.equal(bad.status, 401);
+    assert.equal(bad.body.error, "invalid_signature");
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth required mode challenges an unsigned request and records the rejection", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const { env, ctx } = await aauthEnv(aauthManifest({ mode: "required" }));
+    const response = await send(env, ctx, new Request("https://gateway.example.com/authorize", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(aauthBody),
+    }));
+    assert.equal(response.status, 401);
+    assert.equal(response.body.error, "aauth_signature_required");
+    assert.equal(response.headers.get("aauth-requirement"), "requirement=agent-token");
+    assert.equal(response.headers.get("accept-signature-scheme"), "jwt");
+    assert.equal(response.headers.get("accept-signature-alg"), "Ed25519, ES256");
+    await ctx.flush();
+    const audit = await call(env, ctx, "GET", "/audit/events?limit=5");
+    assert.equal(audit.body.events[0].type, "agentid.aauth.rejected");
+    assert.equal(audit.body.events[0].payload.error_code, "aauth_signature_required");
+  } finally {
+    provider.restore();
+  }
+});
+
+for (const agentName of ["ed25519", "es256"] as const) {
+  test(`AAuth ${agentName} signed request yields a key-bound receipt`, async () => {
+    const provider = installAAuthProvider();
+    try {
+      const { env, ctx } = await aauthEnv(aauthManifest());
+      const agent = AAUTH.agents[agentName];
+      const vector = aauthCase(`valid_${agentName}`).request;
+      const response = await send(env, ctx, fixtureRequest(vector));
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.equal(response.body.allow, true);
+      assert.equal(response.body.event.agent_id, AAUTH.manifest_agent_id);
+      assert.equal(response.body.event.mission_s256, undefined);
+      assert.deepEqual(response.body.aauth, {
+        agent_jkt: agent.jkt,
+        subject: agent.subject,
+        agent_provider: AAUTH.agent_provider.origin,
+        mission_s256: AAUTH.mission.mission_s256,
+        mission_assertion: "agent_declared",
+      });
+
+      const jwks = await call(env, ctx, "GET", "/.well-known/jwks.json");
+      const verified = await verifyReceiptJws(response.body.authorization_receipt.jws, jwks.body);
+      assert.equal(verified.claims.cnf.jkt, agent.jkt);
+      assert.equal(verified.claims.receipt.agent_jkt, agent.jkt);
+      assert.equal(verified.claims.receipt.aauth_subject, agent.subject);
+      assert.equal(verified.claims.receipt.aauth_agent_provider, AAUTH.agent_provider.origin);
+      assert.equal(verified.claims.receipt.mission_s256, AAUTH.mission.mission_s256);
+      assert.equal(verified.claims.receipt.mission_assertion, "agent_declared");
+      assert.equal(verified.claims.receipt.agent_id, AAUTH.manifest_agent_id);
+
+      // Provider metadata and keys are fetched once and then served from the cache.
+      assert.deepEqual(provider.calls, [AAUTH.agent_provider.metadata_url, AAUTH.agent_provider.metadata.jwks_uri]);
+      await send(env, ctx, fixtureRequest(vector));
+      assert.equal(provider.calls.length, 2);
+
+      await ctx.flush();
+      const audit = await call(env, ctx, "GET", "/audit/events?type=agentid.decision&limit=5");
+      assert.equal(audit.body.events[0].payload.aauth.agent_jkt, agent.jkt);
+    } finally {
+      provider.restore();
+    }
+  });
+}
+
+for (const vector of AAUTH.request_cases.filter((entry: { expect: { status: number } }) => entry.expect.status !== 200)) {
+  test(`AAuth negative vector ${vector.name} is rejected with ${vector.expect.error}`, async () => {
+    const provider = installAAuthProvider();
+    try {
+      const { env, ctx } = await aauthEnv(aauthManifest());
+      const response = await send(env, ctx, fixtureRequest(vector.request));
+      assert.equal(response.status, vector.expect.status);
+      assert.equal(response.body.error, vector.expect.error);
+      assert.match(response.headers.get("signature-error") ?? "", new RegExp(`^error=${vector.expect.error}`));
+      assert.equal(response.body.authorization_receipt, undefined);
+      if (vector.name === "missing_signature_key_component") {
+        assert.match(response.headers.get("signature-error") ?? "", /required_input=\("@method" "@authority" "@path" "signature-key" "content-digest" "content-type"\)/);
+      }
+      await ctx.flush();
+      const audit = await call(env, ctx, "GET", "/audit/events?limit=5");
+      assert.equal(audit.body.events[0].type, "agentid.aauth.rejected");
+      assert.equal(audit.body.events[0].payload.error_code, vector.expect.error);
+    } finally {
+      provider.restore();
+    }
+  });
+}
+
+test("AAuth works on the tenant route with a query string and enforces identity mapping", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const { env, ctx } = await aauthEnv(aauthManifest(), "acme");
+    const url = "https://gateway.example.com/tenants/acme/authorize?trace=1";
+    const ok = await send(env, ctx, await signAAuthRequest("ed25519", { url, body: aauthBody }));
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.aauth.agent_jkt, AAUTH.agents.ed25519.jkt);
+    assert.equal(ok.body.event.tenant_id, "acme");
+
+    const noQuery = await send(env, ctx, await signAAuthRequest("ed25519", {
+      url,
+      body: aauthBody,
+      covered: ["@method", "@authority", "@path", "content-digest", "content-type", "signature-key"],
+    }));
+    assert.equal(noQuery.status, 401);
+    assert.equal(noQuery.body.error, "invalid_input");
+    assert.match(noQuery.headers.get("signature-error") ?? "", /"@query"/);
+
+    const noDigest = await send(env, ctx, await signAAuthRequest("ed25519", {
+      url,
+      body: aauthBody,
+      covered: ["@method", "@authority", "@path", "@query", "content-type", "signature-key"],
+    }));
+    assert.equal(noDigest.body.error, "invalid_input");
+
+    const matching = await send(env, ctx, await signAAuthRequest("es256", {
+      url,
+      body: { ...aauthBody, agent_id: AAUTH.manifest_agent_id },
+    }));
+    assert.equal(matching.status, 200);
+
+    const mismatch = await send(env, ctx, await signAAuthRequest("es256", {
+      url,
+      body: { ...aauthBody, agent_id: "another-agent" },
+    }));
+    assert.equal(mismatch.status, 403);
+    assert.equal(mismatch.body.error, "aauth_agent_mismatch");
+    assert.equal(mismatch.headers.get("signature-error"), null);
+
+    const unmapped = await aauthEnv(aauthManifest({ agent_mapping: { [AAUTH.agents.es256.subject]: AAUTH.manifest_agent_id } }), "acme");
+    const refused = await send(unmapped.env, unmapped.ctx, await signAAuthRequest("ed25519", { url, body: aauthBody }));
+    assert.equal(refused.status, 403);
+    assert.equal(refused.body.error, "aauth_agent_not_mapped");
+    assert.equal(refused.headers.get("signature-error"), null);
+
+    const mission = await send(env, ctx, await signAAuthRequest("ed25519", { url, body: { ...aauthBody, mission_s256: "short" } }));
+    assert.equal(mission.status, 400);
+    assert.equal(mission.body.error, "aauth_invalid_mission");
+
+    // Gateway authentication still applies before any AAuth proof.
+    const guarded = await aauthEnv(aauthManifest(), "acme");
+    guarded.env.AGENTID_API_KEY = "gateway-key";
+    const unauthenticated = await send(guarded.env, guarded.ctx, await signAAuthRequest("ed25519", { url, body: aauthBody }));
+    assert.equal(unauthenticated.status, 401);
+    assert.equal(unauthenticated.body.error, "unauthorized");
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth honors allowed algorithms, schemes and signature headers", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const url = "https://gateway.example.com/authorize";
+    const edOnly = await aauthEnv(aauthManifest({ allowed_algs: ["Ed25519"] }));
+    const es = await send(edOnly.env, edOnly.ctx, await signAAuthRequest("es256", { url, body: aauthBody }));
+    assert.equal(es.status, 401);
+    assert.equal(es.body.error, "unsupported_algorithm");
+    assert.equal(es.headers.get("accept-signature-alg"), "Ed25519");
+
+    const { env, ctx } = await aauthEnv(aauthManifest());
+    const hwk = await call(env, ctx, "POST", "/authorize", aauthBody, {
+      "signature-key": 'sig=hwk;kty="OKP";crv="Ed25519";x="abc";alg="Ed25519"',
+      "signature-input": 'sig=("@method");created=1',
+      signature: "sig=:AAAA:",
+    });
+    assert.equal(hwk.status, 401);
+    assert.equal(hwk.body.error, "unsupported_scheme");
+
+    const valid = aauthCase("valid_ed25519").request;
+    const multiple = await send(env, ctx, fixtureRequest(valid, {
+      "signature-key": `${valid.headers["signature-key"]}, other=jwt;jwt="x"`,
+    }));
+    assert.equal(multiple.body.error, "invalid_signature");
+
+    const expired = await signAAuthRequest("ed25519", { url, body: aauthBody });
+    const withExpires = new Request(url, {
+      method: "POST",
+      headers: { ...Object.fromEntries(expired.headers), "signature-input": expired.headers.get("signature-input")!.replace(`;created=${AAUTH.now}`, `;created=${AAUTH.now};expires=${AAUTH.now - 1}`) },
+      body: aauthBody ? JSON.stringify(aauthBody) : undefined,
+    });
+    assert.equal((await send(env, ctx, withExpires)).body.error, "invalid_signature");
+
+    const future = await send(env, ctx, await signAAuthRequest("ed25519", { url, body: aauthBody, created: AAUTH.now + 30 }));
+    assert.equal(future.body.error, "clock_skew");
+
+    const unsupportedDigest = await send(env, ctx, fixtureRequest(valid, { "content-digest": "sha-1=:AAAA:" }));
+    assert.equal(unsupportedDigest.body.error, "invalid_signature");
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth fails closed on agent provider metadata problems and unknown token types", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const { env, ctx } = await aauthEnv(aauthManifest());
+    const valid = fixtureRequest(aauthCase("valid_ed25519").request);
+    const run = async (mutate: () => void): Promise<{ status: number; body: any }> => {
+      resetAAuthCache();
+      provider.metadata = structuredClone(AAUTH.agent_provider.metadata);
+      provider.jwks = structuredClone(AAUTH.agent_provider.jwks);
+      provider.respond = undefined;
+      mutate();
+      return send(env, ctx, valid.clone());
+    };
+    assert.equal((await run(() => { delete provider.metadata.issuer; })).body.error, "issuer_missing");
+    assert.equal((await run(() => { provider.metadata.issuer = "https://elsewhere.example"; })).body.error, "issuer_mismatch");
+    assert.equal((await run(() => { provider.metadata.jwks_uri = "http://agents.aauth-fixture.example/jwks"; })).body.error, "invalid_key");
+    assert.equal((await run(() => { provider.respond = () => new Response("x".repeat(70_000), { headers: { "content-type": "application/json" } }); })).body.error, "unknown_key");
+    assert.equal((await run(() => { provider.respond = () => new Response("{}", { status: 500 }); })).body.error, "unknown_key");
+    assert.equal((await run(() => { provider.respond = () => new Response("[]"); })).body.error, "unknown_key");
+    const ok = await run(() => undefined);
+    assert.equal(ok.status, 200);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth rejects a jwks_uri outside the trusted agent provider origins without fetching it", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const { env, ctx } = await aauthEnv(aauthManifest());
+    const valid = fixtureRequest(aauthCase("valid_ed25519").request);
+    for (const jwksUri of ["https://keys.untrusted.example/jwks.json", "https://agents.aauth-fixture.example:8443/jwks.json"]) {
+      resetAAuthCache();
+      provider.calls.length = 0;
+      provider.metadata.jwks_uri = jwksUri;
+      const rejected = await send(env, ctx, valid.clone());
+      assert.equal(rejected.body.error, "invalid_key", jwksUri);
+      assert.equal(rejected.status, 401);
+      assert.deepEqual(provider.calls, [AAUTH.agent_provider.metadata_url]);
+    }
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth accepts a jwks_uri on a different trusted agent provider origin", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const keysOrigin = "https://keys.aauth-fixture.example";
+    const { env, ctx } = await aauthEnv(aauthManifest({
+      trusted_agent_providers: [...AAUTH.aauth_config.trusted_agent_providers, keysOrigin],
+    }));
+    provider.metadata.jwks_uri = `${keysOrigin}/jwks.json`;
+    provider.respond = (url) => (url === `${keysOrigin}/jwks.json` ? Response.json(provider.jwks) : undefined);
+    const response = await send(env, ctx, fixtureRequest(aauthCase("valid_ed25519").request));
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.deepEqual(provider.calls, [AAUTH.agent_provider.metadata_url, `${keysOrigin}/jwks.json`]);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth rechecks the cached jwks origin against each config's trusted providers", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const keysOrigin = "https://keys.aauth-fixture.example";
+    const wide = await aauthEnv(aauthManifest({
+      trusted_agent_providers: [...AAUTH.aauth_config.trusted_agent_providers, keysOrigin],
+    }));
+    const narrow = await aauthEnv(aauthManifest());
+    provider.metadata.jwks_uri = `${keysOrigin}/jwks.json`;
+    provider.respond = (url) => (url === `${keysOrigin}/jwks.json` ? Response.json(provider.jwks) : undefined);
+    const valid = fixtureRequest(aauthCase("valid_ed25519").request);
+    assert.equal((await send(wide.env, wide.ctx, valid.clone())).status, 200);
+    const calls = provider.calls.length;
+    const rejected = await send(narrow.env, narrow.ctx, valid.clone());
+    assert.equal(rejected.status, 401);
+    assert.equal(rejected.body.error, "invalid_key");
+    assert.equal(provider.calls.length, calls);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth backs off after a failed key refresh", async () => {
+  const provider = installAAuthProvider();
+  try {
+    const { env, ctx } = await aauthEnv(aauthManifest());
+    const url = "https://gateway.example.com/authorize";
+    const at = async (seconds: number): Promise<{ status: number; body: any }> => {
+      Date.now = () => AAUTH_NOW_MS + seconds * 1_000;
+      return send(env, ctx, await signAAuthRequest("ed25519", { url, body: aauthBody, created: AAUTH.now + seconds }));
+    };
+    assert.equal((await at(0)).status, 200);
+    assert.equal(provider.calls.length, 2);
+
+    provider.respond = () => new Response("down", { status: 503 });
+    // Past the 5 minute TTL: one failed attempt, then stale keys serve every request for the next minute.
+    for (const seconds of [400, 410, 430, 455]) {
+      const response = await at(seconds);
+      assert.equal(response.status, 200, `t+${seconds}: ${JSON.stringify(response.body)}`);
+    }
+    assert.equal(provider.calls.length, 3);
+    assert.equal((await at(465)).status, 200);
+    assert.equal(provider.calls.length, 4);
+    assert.equal((await at(470)).status, 200);
+    assert.equal(provider.calls.length, 4);
+  } finally {
+    provider.restore();
+  }
+});
+
+test("AAuth thumbprints match RFC 8037 and the independently generated vectors", async () => {
+  assert.equal(
+    await jwkThumbprint({ crv: "Ed25519", kty: "OKP", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", alg: "Ed25519" }),
+    "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k",
+  );
+  for (const agent of Object.values(AAUTH.agents) as Array<{ public_jwk: Record<string, unknown>; jkt: string }>) {
+    assert.equal(await jwkThumbprint(agent.public_jwk), agent.jkt);
+  }
+});
+
+test("structured field parser accepts valid dictionaries and rejects malformed input", () => {
+  const dictionary = parseSfDictionary('sig=jwt;jwt="a\\"b";cache, other=("@method" "x";k=1);created=12;nonce=:AAEC:, flag');
+  assert.deepEqual([...dictionary.keys()], ["sig", "other", "flag"]);
+  const sig = dictionary.get("sig")!.value as { value: unknown; params: Map<string, unknown> };
+  assert.ok(sig.value instanceof SfToken);
+  assert.equal(sig.params.get("jwt"), 'a"b');
+  assert.equal(sig.params.get("cache"), true);
+  assert.equal(dictionary.get("other")!.raw, '("@method" "x";k=1);created=12;nonce=:AAEC:');
+  assert.equal(parseSfDictionary("").size, 0);
+  for (const bad of [
+    'sig=jwt;jwt="unterminated',
+    "sig=jwt,",
+    "sig=jwt, ,b=1",
+    "Sig=jwt",
+    "a=1, a=2",
+    "a=(1 2",
+    "a=:not base64!:",
+    "a=1;b=2;b=3",
+    "a=?2",
+    "a=@123",
+    "a=%\"x\"",
+    'a="\\n"',
+    "a=1234567890123456",
+  ]) {
+    assert.throws(() => parseSfDictionary(bad), undefined, bad);
+  }
 });

@@ -325,6 +325,7 @@ delivery and interoperability mechanisms, not separate product surfaces.
 - Cloudflare gateway runtime with tenant manifests, OIDC checks, approval
   queues, scoped JIT grants, audit timelines, and provider-result replay.
 - Provider authorization receipts signed as JWS with a public JWKS endpoint.
+- Preview: AAuth agent-signed requests and key-bound receipts on the hosted gateway (off by default; tracks draft specifications).
 - Express and FastAPI provider-side verification middleware.
 - Versioned intent contracts, execution evidence, verified outcome
   observations, immutable snapshots, final evaluations, and quality rollups.
@@ -350,6 +351,7 @@ Experimental results; no production authorization changes.
 - [Intent assurance](docs/intent-assurance.md)
 - [Decision-basis evidence](docs/decision-basis.md)
 - [Provider contracts and authorization](docs/provider-mcp-authorization.md)
+- [AAuth key-bound receipts (preview)](docs/aauth-key-bound-receipts.md)
 - [Agentic identity standards crosswalk](docs/agentic-identity-standards-crosswalk.md)
 - [Interoperability positioning](docs/interoperability-positioning.md)
 - [Explainer video](https://github.com/user-attachments/assets/4d5757f7-ffa0-4c0f-a5bc-1bde4336703a)

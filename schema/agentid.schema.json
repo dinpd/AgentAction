@@ -175,6 +175,34 @@
         }
       }
     },
+    "aauth": {
+      "description": "Optional preview verification of AAuth agent-signed requests at the hosted gateway (docs/aauth-key-bound-receipts.md). Absent or mode off leaves behavior unchanged.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "enum": ["off", "optional", "required"], "default": "off" },
+        "trusted_agent_providers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$"
+          }
+        },
+        "agent_mapping": {
+          "type": "object",
+          "propertyNames": { "pattern": "^aauth:[A-Za-z0-9_+.-]{1,255}@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "allowed_algs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["Ed25519", "ES256"] },
+          "default": ["Ed25519", "ES256"]
+        },
+        "signature_window_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "default": 60 }
+      }
+    },
     "jit_authorization": {
       "type": "object",
       "additionalProperties": true,

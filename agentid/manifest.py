@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -27,6 +28,10 @@ VALID_APPROVAL = {"none", "notify", "required", "human_confirm", "step_up", "man
 VALID_AUTH_MODE = {"delegated", "service", "just_in_time"}
 VALID_CAPABILITY_KIND = {"api_operation", "local_tool", "mcp_tool", "skill", "tool"}
 VALID_OIDC_TOKEN_MODES = {"jwks", "demo_hs256"}
+VALID_AAUTH_MODES = {"off", "optional", "required"}
+VALID_AAUTH_ALGS = {"Ed25519", "ES256"}
+AAUTH_PROVIDER_RE = re.compile(r"^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
+AAUTH_AGENT_RE = re.compile(r"^aauth:[A-Za-z0-9_+.-]{1,255}@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
 VALID_ATTESTATION_RESULTS = {"pass", "fail", "partial", "unknown"}
 
 
@@ -65,6 +70,7 @@ def validate_manifest(manifest: dict[str, Any]) -> ValidationResult:
     _validate_attestations(manifest, errors, warnings)
     _validate_jit_authorization(manifest, errors, warnings)
     _validate_oidc(manifest, errors, warnings)
+    _validate_aauth(manifest, errors, warnings)
     _validate_tools(manifest, errors, warnings)
     _validate_delegation_chain(manifest, errors, warnings)
     _validate_job_boundary(manifest, errors, warnings)
@@ -209,6 +215,47 @@ def _validate_oidc(manifest: dict[str, Any], errors: list[str], warnings: list[s
         for field in ["authorize", "policy_read", "jit_grant"]:
             if not required_scopes.get(field):
                 warnings.append(f"oidc.required_scopes.{field} is not set.")
+
+
+def _validate_aauth(manifest: dict[str, Any], errors: list[str], warnings: list[str]) -> None:
+    aauth = manifest.get("aauth")
+    if aauth is None:
+        return
+    if not isinstance(aauth, dict):
+        errors.append("aauth must be an object.")
+        return
+
+    for field in sorted(set(aauth) - {"mode", "trusted_agent_providers", "agent_mapping", "allowed_algs", "signature_window_seconds"}):
+        errors.append(f"aauth.{field} is not a supported field.")
+
+    mode = aauth.get("mode", "off")
+    if mode not in VALID_AAUTH_MODES:
+        errors.append(f"aauth.mode must be one of: {', '.join(sorted(VALID_AAUTH_MODES))}.")
+        return
+
+    providers = aauth.get("trusted_agent_providers", [])
+    if not isinstance(providers, list) or any(not isinstance(item, str) or not AAUTH_PROVIDER_RE.match(item) for item in providers):
+        errors.append("aauth.trusted_agent_providers must be a list of lowercase https origins without port, path or trailing slash.")
+        providers = []
+    mapping = aauth.get("agent_mapping", {})
+    if not isinstance(mapping, dict) or any(
+        not isinstance(key, str) or not AAUTH_AGENT_RE.match(key) or not isinstance(value, str) or not value
+        for key, value in mapping.items()
+    ):
+        errors.append("aauth.agent_mapping must map aauth:local@domain identifiers to non-empty manifest agent ids.")
+        mapping = {}
+    algs = aauth.get("allowed_algs", sorted(VALID_AAUTH_ALGS))
+    if not isinstance(algs, list) or not algs or any(alg not in VALID_AAUTH_ALGS for alg in algs):
+        errors.append("aauth.allowed_algs must be a non-empty list drawn from: Ed25519, ES256.")
+    window = aauth.get("signature_window_seconds", 60)
+    if isinstance(window, bool) or not isinstance(window, int) or not 1 <= window <= 300:
+        errors.append("aauth.signature_window_seconds must be an integer from 1 to 300.")
+
+    if mode != "off":
+        if not providers:
+            errors.append("aauth.trusted_agent_providers is required when aauth.mode is optional or required.")
+        if not mapping:
+            errors.append("aauth.agent_mapping is required when aauth.mode is optional or required.")
 
 
 def _validate_jit_authorization(manifest: dict[str, Any], errors: list[str], warnings: list[str]) -> None:
