@@ -52,6 +52,8 @@ class ProviderReceiptVerification:
     ok: bool
     receipt: dict[str, Any] | None
     findings: list[str]
+    # Verified JWS claims (including ``cnf``) for JWS receipts; None for other receipt forms.
+    claims: dict[str, Any] | None = None
 
     @property
     def codes(self) -> list[str]:
@@ -505,8 +507,11 @@ def sign_provider_receipt_jws(
     audience: str | None = None,
     key_id: str | None = None,
     algorithm: str = "RS256",
+    agent_jkt: str | None = None,
 ) -> dict[str, Any]:
     claims: dict[str, Any] = {"receipt": receipt}
+    if agent_jkt:
+        claims["cnf"] = {"jkt": agent_jkt}
     if issuer:
         claims["iss"] = issuer
     if subject:
@@ -573,10 +578,12 @@ def verify_provider_receipt(
     expected_approval: str | None = None,
     expected_jit_grant: str | None = None,
     expected_amount: str | None = None,
+    expected_agent_jkt: str | None = None,
     now: datetime | None = None,
 ) -> ProviderReceiptVerification:
     findings: list[str] = []
     receipt = value
+    claims: dict[str, Any] | None = None
 
     if isinstance(value, dict) and _is_jws_receipt(value):
         signature_result = _verify_jws_receipt_with_remote_jwks(
@@ -593,6 +600,7 @@ def verify_provider_receipt(
             now=now,
         )
         receipt = signature_result.receipt or {}
+        claims = signature_result.claims
         findings.extend(signature_result.findings)
     elif isinstance(value, dict) and _is_signed_receipt(value):
         if secret is None:
@@ -627,6 +635,9 @@ def verify_provider_receipt(
         if expected is not None and _string(receipt.get(field)) != expected:
             findings.append(f"receipt {field} mismatch")
 
+    if expected_agent_jkt is not None:
+        findings.extend(_agent_key_binding_findings(receipt, claims, expected_agent_jkt))
+
     current = now or datetime.now(timezone.utc)
     expires_at = _parse_timestamp(receipt.get("expires_at"))
     if expires_at is None:
@@ -640,7 +651,44 @@ def verify_provider_receipt(
     elif issued_at > current:
         findings.append("receipt issued_at is in the future")
 
-    return ProviderReceiptVerification(ok=not findings, receipt=receipt, findings=findings)
+    return ProviderReceiptVerification(ok=not findings, receipt=receipt, findings=findings, claims=claims)
+
+
+def jwk_thumbprint(jwk: dict[str, Any]) -> str:
+    """RFC 7638 JWK SHA-256 thumbprint (base64url, no padding) for OKP and EC public keys.
+
+    Only the required members are hashed, in lexicographic order. Other members
+    (``alg``, ``kid``, ``use``) and any private members are ignored.
+    """
+    kty = jwk.get("kty") if isinstance(jwk, dict) else None
+    members = {"OKP": ("crv", "kty", "x"), "EC": ("crv", "kty", "x", "y")}.get(kty)
+    if members is None:
+        raise ValueError(f"unsupported JWK key type for thumbprint: {kty!r}")
+    missing = [name for name in members if not isinstance(jwk.get(name), str) or not jwk[name]]
+    if missing:
+        raise ValueError(f"JWK is missing required members: {', '.join(missing)}")
+    canonical = json.dumps({name: jwk[name] for name in members}, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode("utf-8")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def _agent_key_binding_findings(
+    receipt: dict[str, Any],
+    claims: dict[str, Any] | None,
+    expected_agent_jkt: str,
+) -> list[str]:
+    """Check that the receipt is bound to the expected agent key (RFC 7800 ``cnf.jkt``)."""
+    cnf = claims.get("cnf") if claims else None
+    bound = cnf.get("jkt") if isinstance(cnf, dict) else None
+    if not isinstance(bound, str) or not bound:
+        return ["receipt agent key binding is missing"]
+    findings: list[str] = []
+    if not hmac.compare_digest(bound, expected_agent_jkt):
+        findings.append("receipt agent key does not match the expected key")
+    declared = receipt.get("agent_jkt")
+    if declared is not None and declared != bound:
+        findings.append("receipt agent_jkt does not match cnf.jkt")
+    return findings
 
 
 def provider_receipt_failure_codes(findings: list[str]) -> list[str]:
@@ -652,7 +700,11 @@ def provider_receipt_failure_codes(findings: list[str]) -> list[str]:
     codes: list[str] = []
     for finding in findings:
         lowered = finding.lower()
-        if "already used" in lowered:
+        if "agent key binding is missing" in lowered:
+            code = "missing_agent_key_binding"
+        elif "agent key does not match" in lowered or "agent_jkt does not match" in lowered:
+            code = "agent_key_mismatch"
+        elif "already used" in lowered:
             code = "already_consumed"
         elif "revoked" in lowered:
             code = "revoked"
@@ -1321,7 +1373,7 @@ def _verify_jws_receipt(
     receipt = _receipt_from_jws_claims(claims)
     if not receipt:
         return ProviderReceiptVerification(False, None, ["receipt JWS payload is required"])
-    return ProviderReceiptVerification(True, receipt, [])
+    return ProviderReceiptVerification(True, receipt, [], claims=claims)
 
 
 def _jwks_key_not_found(findings: list[str]) -> bool:

@@ -22,6 +22,15 @@ import {
   verifyIntentObservationRequest,
 } from "./intent-observation.ts";
 import {
+  AAuthError,
+  aauthConfig,
+  aauthMissionError,
+  aauthRequiredError,
+  validMissionDigest,
+  verifyAAuthRequest,
+  type AAuthVerified,
+} from "./aauth.ts";
+import {
   buildBoundaryDecisionBasis,
   validateDecisionBasis,
   type DecisionBasis,
@@ -74,6 +83,7 @@ type AgentIdManifest = {
   jit_authorization?: Record<string, unknown>;
   intent_assurance?: Record<string, unknown>;
   observability?: Record<string, unknown>;
+  aauth?: Record<string, unknown>;
 };
 
 type ActivityEvent = {
@@ -479,9 +489,16 @@ type ProviderAuthorizationReceipt = {
   currency?: string;
   idempotency_key?: string;
   request_digest: string;
+  // Present only when the request was AAuth-verified (docs/aauth-key-bound-receipts.md).
+  agent_jkt?: string;
+  aauth_subject?: string;
+  aauth_agent_provider?: string;
+  mission_s256?: string;
+  mission_assertion?: "agent_declared";
   issued_at: string;
   expires_at: string;
 };
+type AAuthResult = AAuthVerified & { mission_s256?: string };
 type JwsProviderAuthorizationReceipt = {
   jws: string;
 };
@@ -1314,7 +1331,10 @@ export default {
       }
 
       if (request.method === "POST" && route.endpoint === "authorize") {
-        const payload = await readJson(request);
+        const gate = await gateAAuth(request, env, ctx, manifest, route, auth.context);
+        if (gate.response) return gate.response;
+        const payload = gate.payload ?? await readJson(request);
+        const aauth = gate.aauth;
         const decision = await authorize(manifest, payload, env, route.tenantId);
         await recordIntentDecisionEvidence(env, route.tenantId, manifest, decision);
         if (decision.errorCode === "intent_evidence_finalized") {
@@ -1332,7 +1352,7 @@ export default {
           );
         }
         const authorizationReceipt = decision.allow && !decision.replayed
-          ? await createProviderAuthorizationReceipt(env, decision.event, route.tenantId)
+          ? await createProviderAuthorizationReceipt(env, decision.event, route.tenantId, aauth)
           : undefined;
         ctx.waitUntil(
           emitAudit(env, {
@@ -1348,6 +1368,7 @@ export default {
             decision_summary: decisionSummary(decision.allow, decision.findings, decision.event),
             authorization_receipt: authorizationReceipt,
             error_code: decision.errorCode,
+            ...(aauth ? { aauth: aauthEvidence(aauth) } : {}),
             auth: auth.context,
           }),
         );
@@ -1379,6 +1400,7 @@ export default {
             receipt: decision.receipt,
             authorization_receipt: authorizationReceipt,
             error_code: decision.errorCode,
+            ...(aauth ? { aauth: aauthEvidence(aauth) } : {}),
             auth: auth.context,
           },
           decision.allow ? 200 : 403,
@@ -1386,7 +1408,9 @@ export default {
       }
 
       if (request.method === "POST" && route.endpoint === "github-actions" && route.resourceId === "dispatch") {
-        const payload = await readJson(request);
+        const gate = await gateAAuth(request, env, ctx, manifest, route, auth.context);
+        if (gate.response) return gate.response;
+        const payload = gate.payload ?? await readJson(request);
         const decision = await authorize(manifest, payload, env, route.tenantId);
         await recordIntentDecisionEvidence(env, route.tenantId, manifest, decision);
         if (decision.errorCode === "intent_evidence_finalized") {
@@ -4086,6 +4110,7 @@ async function createProviderAuthorizationReceipt(
   env: Env,
   event: ToolEvent,
   tenantId: string | null,
+  aauth?: AAuthResult,
 ): Promise<JwsProviderAuthorizationReceipt | undefined> {
   const privateJwk = receiptPrivateJwk(env);
   if (!privateJwk) return undefined;
@@ -4116,19 +4141,126 @@ async function createProviderAuthorizationReceipt(
     currency: optionalString(event.currency) || (amount === undefined ? undefined : "USD"),
     idempotency_key: optionalString(event.idempotency_key),
     request_digest: requestDigest,
+    // Key binding fields exist only for AAuth-verified requests, so other receipts are unchanged.
+    ...(aauth
+      ? {
+        agent_jkt: aauth.agent_jkt,
+        aauth_subject: aauth.subject,
+        aauth_agent_provider: aauth.provider,
+        ...(aauth.mission_s256
+          ? { mission_s256: aauth.mission_s256, mission_assertion: "agent_declared" as const }
+          : {}),
+      }
+      : {}),
     issued_at: issuedAt.toISOString(),
     expires_at: optionalString(event.jit_grant_expires_at)
       || optionalString(evidence.expires_at)
       || new Date(issuedAt.getTime() + 300_000).toISOString(),
   };
 
-  return { jws: await signProviderAuthorizationReceipt(env, receipt, privateJwk) };
+  return { jws: await signProviderAuthorizationReceipt(env, receipt, privateJwk, aauth?.agent_jkt) };
+}
+
+// AAuth agent proof layered after tenant authentication (docs/aauth-key-bound-receipts.md).
+async function gateAAuth(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  manifest: AgentIdManifest,
+  route: Route,
+  auth: AuthContext,
+): Promise<{ response?: Response; payload?: Record<string, unknown>; aauth?: AAuthResult }> {
+  const config = aauthConfig(manifest);
+  if (config.mode === "off") return {};
+  const body = new Uint8Array(await request.arrayBuffer());
+  const reject = (error: AAuthError, subject?: string): { response: Response } => {
+    ctx.waitUntil(
+      emitAudit(env, {
+        type: "agentid.aauth.rejected",
+        tenant_id: route.tenantId,
+        allow: false,
+        decision: "deny",
+        failure_class: "authentication_failure",
+        error_code: error.code,
+        error: error.message,
+        aauth_subject: subject,
+        auth,
+      }),
+    );
+    return { response: aauthErrorResponse(error) };
+  };
+
+  let verified: AAuthVerified | undefined;
+  if (!request.headers.has("signature-key")) {
+    if (config.mode === "required") return reject(aauthRequiredError(config));
+  } else {
+    try {
+      verified = await verifyAAuthRequest({ request, body, config });
+    } catch (error) {
+      if (error instanceof AAuthError) return reject(error);
+      throw error;
+    }
+  }
+
+  const payload = await readJson(new Request("https://agentid.local/", { method: "POST", body }));
+  // The body is covered by Content-Digest only on a verified request, so only then is a
+  // declared mission honored. It never reaches the policy event as free-form context.
+  const declaredMission = payload.mission_s256;
+  delete payload.mission_s256;
+  if (!verified) return { payload };
+
+  if (declaredMission !== undefined && !validMissionDigest(declaredMission)) return reject(aauthMissionError(), verified.subject);
+  const requested = payload.agent_id;
+  if (requested !== undefined && requested !== null && requested !== "" && stringValue(requested) !== verified.agent_id) {
+    return reject(
+      new AAuthError("aauth_agent_mismatch", "agent_id does not match the agent mapped from the AAuth subject", 403),
+      verified.subject,
+    );
+  }
+  if (auth.agent_id && auth.agent_id !== verified.agent_id) {
+    return reject(
+      new AAuthError("aauth_agent_mismatch", "the authenticated agent claim does not match the AAuth agent", 403),
+      verified.subject,
+    );
+  }
+  payload.agent_id = verified.agent_id;
+  return {
+    payload,
+    aauth: { ...verified, ...(declaredMission !== undefined ? { mission_s256: declaredMission as string } : {}) },
+  };
+}
+
+function aauthErrorResponse(error: AAuthError): Response {
+  const response = json(
+    {
+      type: `urn:openid:sk:sig-error:${error.code}`,
+      title: "AAuth request rejected",
+      status: error.status,
+      error: error.code,
+      detail: error.message,
+    },
+    error.status,
+  );
+  response.headers.set("content-type", "application/problem+json");
+  for (const [name, value] of Object.entries(error.headers)) response.headers.set(name, value);
+  return response;
+}
+
+function aauthEvidence(aauth: AAuthResult): Record<string, string | undefined> {
+  return {
+    agent_jkt: aauth.agent_jkt,
+    subject: aauth.subject,
+    agent_provider: aauth.provider,
+    mission_s256: aauth.mission_s256,
+    mission_assertion: aauth.mission_s256 ? "agent_declared" : undefined,
+  };
 }
 
 async function signProviderAuthorizationReceipt(
   env: Env,
   receipt: ProviderAuthorizationReceipt,
   privateJwk: JsonWebKey,
+  agentJkt?: string,
 ): Promise<string> {
   const kid = stringValue(env.AGENTID_RECEIPT_KEY_ID || privateJwk.kid);
   const header = {
@@ -4145,6 +4277,8 @@ async function signProviderAuthorizationReceipt(
     iat: Number.isFinite(issuedAt) ? issuedAt : undefined,
     exp: Number.isFinite(expiresAt) ? expiresAt : undefined,
     jti: receipt.decision_id,
+    // RFC 7800 confirmation: binds the receipt to the verified agent key (RFC 7638 thumbprint).
+    ...(agentJkt ? { cnf: { jkt: agentJkt } } : {}),
   };
   const encodedHeader = base64UrlJson(header);
   const encodedClaims = base64UrlJson(claims);

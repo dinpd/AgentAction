@@ -94,7 +94,7 @@ targeted for Q2 2027. Everything below maps against draft text that may change.
 | `mission_s256` (SHA-256 of the approved mission JSON) | `intent_digest`; `job_id` | Compatible extension | A mission digest identifies approved scope, not one exact action; `approved_tools` is not enforced by the protocol (Appendix C.1.10) |
 | Person Server `permission_endpoint`, including deferred `202` responses | `/authorize` and approval requests | Strong overlap | AAuth covers actions no resource governs; the mapping of deferred polling to `REFER` and approval state is not defined |
 | Person Server `audit_endpoint` (signed record sent by the agent; requires a mission) | Audit events and provider-verified execution closure | Partial overlap | An agent-reported record is not provider-verified; closure is written by the provider that executed the action |
-| Auth token `cnf.jwk` key binding | None yet; AgentAction evidence is not bound to an agent key | Gap | Evidence should carry or reference the agent key so a verifier can check that the signing agent is the authorized agent |
+| Agent token `cnf.jwk` key binding | Hosted gateway `aauth` mode: verifies the agent token and request signature; receipts carry `cnf.jkt`, `agent_jkt`, `aauth_subject` and `aauth_agent_provider` ([AAuth key-bound receipts](aauth-key-bound-receipts.md)) | Preview | Agent tokens only: auth tokens, person tokens and Person Server mission checks are not supported, and provider middleware does not check `cnf.jkt` yet |
 | Supervision (chartered specification) | Policy evaluation and approval | Profile work | Draft text not yet reviewed against `policy_id`, `approval_id`, and `outcome` |
 | Budgets (chartered specification) | `amount` and budget state in policy evaluation | Profile work | Draft text not yet available |
 | R3 (chartered specification) | `tool`, `action`, `resource` | Profile work | Vocabulary-based operations replace `scope`; parameter-sensitive matching is not defined |
@@ -104,8 +104,9 @@ The AAuth charter leaves out of scope how a Person Server or supervisor decides
 to approve, and payment protocols. The protocol draft defines no receipts or
 provider-verified action evidence. AgentAction adds provider-verified,
 exact-action receipts and enforcement of approval decisions at the provider.
-AAuth supplies the agent identity and token layer that those receipts could be
-bound to.
+AAuth supplies the agent identity and token layer that those receipts can be
+bound to; the hosted gateway does this in preview for agent tokens, tracking the
+draft.
 
 ## Execution Closure Crosswalk
 

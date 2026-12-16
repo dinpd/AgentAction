@@ -118,6 +118,12 @@ vocabulary currently includes `expired`, `revoked`, `already_consumed`,
 `budget_exhausted`, `out_of_scope`, `unknown_key`, `invalid_signature`,
 `missing_receipt`, `untrusted_issuer`, `wrong_audience`, and `invalid_receipt`.
 
+When a verifier is given an expected agent key (`expected_agent_jkt`, or
+`--expected-agent-jkt` / `--agent-jwk` on the CLI), it also returns
+`missing_agent_key_binding` for a receipt with no `cnf.jkt` and
+`agent_key_mismatch` for a receipt bound to a different key. See
+[AAuth key-bound receipts](aauth-key-bound-receipts.md) (preview).
+
 The executable reference cases are in
 [`../fixtures/provider-receipt-v1/`](../fixtures/provider-receipt-v1/). They
 cover valid, expired, revoked, out-of-scope, invalid-signature,

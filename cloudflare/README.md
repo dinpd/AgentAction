@@ -10,7 +10,7 @@ allow/deny/JIT decisions before tool execution:
 | `GET /.well-known/jwks.json` | Publish public keys for hosted provider authorization receipt verification |
 | `GET /jwks` | Alias for the hosted provider authorization receipt JWKS |
 | `GET /policy?target=opa` | Return generated OPA policy |
-| `POST /authorize` | Authorize a proposed tool call |
+| `POST /authorize` | Authorize a proposed tool call; with a manifest `aauth` block (preview) also verifies an AAuth-signed request and key-binds the receipt |
 | `POST /execution-results` | Record a completed provider result for idempotent replay |
 | `POST /intent-profiles` | Register and freeze a versioned intent profile with its canonical digest |
 | `GET /intent-profiles` | List registered profile versions for the tenant |
@@ -218,6 +218,49 @@ events exist the response carries `next_cursor`, the audit ID to pass as
 curl -sS "https://<worker-host>/tenants/acme/audit/events?limit=250&before=$NEXT_CURSOR" \
   -H "authorization: Bearer $AUDIT_KEY"
 ```
+
+## AAuth agent-signed requests (preview)
+
+A manifest `aauth` block makes `POST /authorize`, `POST /tenants/<tenant-id>/authorize`
+and the GitHub Actions dispatch routes verify that the request was signed with the
+agent's own key, following the AAuth Protocol 1.0 and OpenID Signature Keys 1.0
+drafts. It is off by default and adds proof on top of the existing tenant, API key
+and OIDC authentication.
+
+```json
+{
+  "aauth": {
+    "mode": "required",
+    "trusted_agent_providers": ["https://agents.example"],
+    "agent_mapping": { "aauth:refund-bot@agents.example": "customer-support-refund-agent" },
+    "allowed_algs": ["Ed25519", "ES256"],
+    "signature_window_seconds": 60
+  }
+}
+```
+
+- `mode: off` (or no block) changes nothing. `optional` verifies a request that sends
+  a `Signature-Key` header and lets an unsigned one through without key binding.
+  `required` answers an unsigned request with 401 `aauth_signature_required` and
+  `AAuth-Requirement: requirement=agent-token`.
+- The `Signature-Key` header must use the `jwt` scheme with an `aa-agent+jwt` agent
+  token from a trusted provider. The Worker fetches the provider's
+  `/.well-known/aauth-agent.json` and `jwks_uri` over HTTPS (5 second timeout, 64 KiB,
+  no redirects) and caches them for 5 minutes. Only `Ed25519` and `ES256` are accepted.
+- The RFC 9421 signature must cover `@method`, `@authority`, `@path`, `signature-key`,
+  `@query` when present, and `content-digest` and `content-type` for a body; `created`
+  must be within `signature_window_seconds`, and `Content-Digest` must match the body.
+- Failures are 401 with a `Signature-Error` code and an `agentid.aauth.rejected` audit
+  event; an unmapped agent or a body `agent_id` that differs from the mapped agent is 403.
+- For a verified request the receipt JWT carries `cnf.jkt` (the RFC 7638 thumbprint of
+  the agent key) and the receipt carries `agent_jkt`, `aauth_subject`,
+  `aauth_agent_provider` and, when the signed body declares `mission_s256`, that value
+  with `mission_assertion: "agent_declared"`. Other receipts are unchanged.
+- Providers check the binding with `verify_provider_receipt(..., expected_agent_jkt=...)`
+  or `agentaction provider verify-receipt --expected-agent-jkt <jkt>`.
+
+See [AAuth key-bound receipts](../docs/aauth-key-bound-receipts.md) for the request
+walkthrough, error codes and what is not supported yet.
 
 ## Versioned intent profiles
 
