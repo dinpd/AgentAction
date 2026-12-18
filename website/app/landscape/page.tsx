@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     url: "https://agentaction.dev/landscape",
     title: "The AI Agent Governance Landscape",
     description:
-      "Compare agent governance capabilities and maturity. Immuta, Saviynt and Anthropic reviewed December 11, 2026. Other entries retain their scoped review dates.",
+      "Compare agent governance capabilities and maturity. AAuth drafts reviewed December 18, 2026. Other entries retain their scoped review dates.",
     images: [
       {
         url: "/og.png",
@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "The AI Agent Governance Landscape",
     description:
-      "Compare agent governance capabilities and maturity. Immuta, Saviynt and Anthropic reviewed December 11, 2026. Other entries retain their scoped review dates.",
+      "Compare agent governance capabilities and maturity. AAuth drafts reviewed December 18, 2026. Other entries retain their scoped review dates.",
     images: ["/og.png"],
   },
 };
@@ -50,7 +50,7 @@ const landscapeStructuredData = {
   description: landscapeDescription,
   image: "https://agentaction.dev/og.png",
   datePublished: "2026-08-26",
-  dateModified: "2026-12-11",
+  dateModified: "2026-12-18",
   author: { "@id": "https://agentaction.dev/#organization" },
   publisher: { "@id": "https://agentaction.dev/#organization" },
   isPartOf: { "@id": "https://agentaction.dev/#website" },
@@ -525,7 +525,7 @@ const standards: [string, string, string, string, string?][] = [
   ["Transaction Tokens", "IETF", "WG draft 11", "Carries identity and authorization context for a transaction within one trust domain.", "https://datatracker.ietf.org/doc/draft-ietf-oauth-transaction-tokens/11/"],
   ["COSE Receipts", "IETF", "WG draft", "Merkle inclusion proofs. Proves this was logged, not this was authorized"],
   ["WIMSE workload identity", "IETF", "WG drafts, no RFC yet", "Architecture stabilizing, nothing normative shipped"],
-  ["Agent Auth (AAuth)", "OpenID Foundation", "WG draft 00", "Reviewed December 15, 2026. Moved from the IETF individual draft to the OpenID Foundation working group, which published AAuth Protocol 1.0 draft 00 on December 6, 2026. The charter lists six specifications, with the Protocol Implementers Draft targeted for Q2 2027. Not a final protocol or certification.", "https://openid.net/wg/aauth/"],
+  ["Agent Auth (AAuth)", "OpenID Foundation", "WG draft 00", "Reviewed December 18, 2026. Moved from the IETF individual draft to the OpenID Foundation working group, which published AAuth Protocol 1.0 draft 00 on December 6, 2026. The specification index lists six drafts and no Implementer’s Drafts or Final Specifications. The Protocol Implementers Draft is targeted for Q2 2027. Not a final protocol or certification.", "https://openid.net/wg/aauth/specifications/"],
   ["NIST agent IAM design tenets", "NIST", "Proposed guidance", "Ten initial design principles for risk-based agent identity and authorization.", "https://www.nist.gov/blogs/cybersecurity-insights/design-tenets-agent-identity-management-systems"],
   ["AI Identity Management System (AIMS)", "IETF", "WG draft 01", "Guidance on combining workload identity, OAuth and shared security signals for agents.", "https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/01/"],
   ["Mission-Bound Authorization for OAuth 2.0", "IETF", "Individual draft 02", "Proposes tying an approved task and its limits to later token issuance.", "https://datatracker.ietf.org/doc/draft-mcguinness-oauth-mission/02/"],
@@ -612,7 +612,7 @@ export default function LandscapePage() {
       <SiteHeader />
 
       <section id="landscape-content" className="landscape-hero" aria-labelledby="landscape-title">
-        <p className="eyebrow">Maintainer survey · Updated December 11, 2026</p>
+        <p className="eyebrow">Maintainer survey · Updated December 18, 2026</p>
         <h1 id="landscape-title">The AI agent governance landscape.</h1>
         <p className="landscape-lede">
           Agent identity, runtime isolation and action authorization solve different
@@ -624,7 +624,7 @@ export default function LandscapePage() {
           Maintained by AgentAction, which is listed in the independent tier
           below. Immuta, Saviynt, and Anthropic entries were reviewed December 11, 2026.
           CrowdStrike, Salesforce, and Akamai entries were reviewed December 4, 2026.
-          The AAuth entry was reviewed December 15, 2026.
+          The AAuth entry was reviewed December 18, 2026.
           The Entra row, Okta gateway entry, and AgentCore harness entry were reviewed November 20, 2026.
           Other selected catalog and standards entries were reviewed November 13, 2026.
           Other capability-map rows and NVIDIA entries were reviewed September 29, 2026.
