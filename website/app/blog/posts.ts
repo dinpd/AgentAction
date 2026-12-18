@@ -1,6 +1,18 @@
 // Add each published issue here so the index and sitemap stay in sync.
 export const posts = [
   {
+    issue: "11",
+    slug: "agentic-iam-digest-2026-12-17",
+    title: "Agentic IAM digest: what survives a revoked credential?",
+    date: "2026-12-18",
+    window: "December 11–17, 2026",
+    headline: "What survives a revoked credential?",
+    homepageSummary: "New threat reports show how privileged access spreads. Research explores signed task limits, approvals, and revocation at the receiving service.",
+    description: "Okta details agent-led abuse of OAuth configurations and stolen privileged tokens; AuTHENA research connects signed task authority, exact-action approval and revocation.",
+    image: "/blog/agentic-iam-2026-12-17.jpg",
+    imageAlt: "An amber shutter closes one blue access route to a glass chamber while a separate blue route remains connected.",
+  },
+  {
     issue: "10",
     slug: "agentic-iam-digest-2026-12-10",
     title: "Agentic IAM digest: what does the test prove?",
