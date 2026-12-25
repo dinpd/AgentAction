@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     url: "https://agentaction.dev/landscape",
     title: "The AI Agent Governance Landscape",
     description:
-      "Compare agent governance capabilities and maturity. AAuth drafts reviewed December 18, 2026. Other entries retain their scoped review dates.",
+      "Compare agent governance capabilities and maturity. Entra ownership and access boundaries reviewed December 25, 2026. Other entries retain their scoped review dates.",
     images: [
       {
         url: "/og.png",
@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "The AI Agent Governance Landscape",
     description:
-      "Compare agent governance capabilities and maturity. AAuth drafts reviewed December 18, 2026. Other entries retain their scoped review dates.",
+      "Compare agent governance capabilities and maturity. Entra ownership and access boundaries reviewed December 25, 2026. Other entries retain their scoped review dates.",
     images: ["/og.png"],
   },
 };
@@ -50,7 +50,7 @@ const landscapeStructuredData = {
   description: landscapeDescription,
   image: "https://agentaction.dev/og.png",
   datePublished: "2026-08-26",
-  dateModified: "2026-12-18",
+  dateModified: "2026-12-25",
   author: { "@id": "https://agentaction.dev/#organization" },
   publisher: { "@id": "https://agentaction.dev/#organization" },
   isPartOf: { "@id": "https://agentaction.dev/#website" },
@@ -612,7 +612,7 @@ export default function LandscapePage() {
       <SiteHeader />
 
       <section id="landscape-content" className="landscape-hero" aria-labelledby="landscape-title">
-        <p className="eyebrow">Maintainer survey · Updated December 18, 2026</p>
+        <p className="eyebrow">Maintainer survey · Updated December 25, 2026</p>
         <h1 id="landscape-title">The AI agent governance landscape.</h1>
         <p className="landscape-lede">
           Agent identity, runtime isolation and action authorization solve different
@@ -625,7 +625,7 @@ export default function LandscapePage() {
           below. Immuta, Saviynt, and Anthropic entries were reviewed December 11, 2026.
           CrowdStrike, Salesforce, and Akamai entries were reviewed December 4, 2026.
           The AAuth entry was reviewed December 18, 2026.
-          The Entra row, Okta gateway entry, and AgentCore harness entry were reviewed November 20, 2026.
+          The Entra row was reviewed December 25, 2026. The Okta gateway entry and AgentCore harness entry were reviewed November 20, 2026.
           Other selected catalog and standards entries were reviewed November 13, 2026.
           Other capability-map rows and NVIDIA entries were reviewed September 29, 2026.
           Other catalog entries and figures retain their August 2026 baseline and were not all reverified.

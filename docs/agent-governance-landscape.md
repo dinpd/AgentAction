@@ -6,7 +6,7 @@ separation between what ships today and what is still a proposal.
 
 Maintained by [AgentAction](https://agentaction.dev). We are listed here too, in the
 independent tier where we belong. Immuta, Saviynt and Anthropic entries were reviewed **December 11, 2026**. CrowdStrike, Salesforce and Akamai entries were reviewed **December 4, 2026**. The AAuth entry was reviewed **December 18, 2026**. Selected catalog and standards entries were
-reviewed **November 13, 2026**. The Entra row, Okta gateway entry and AgentCore harness entry were reviewed **November 20, 2026**. Other capability-map rows and NVIDIA entries were reviewed
+reviewed **November 13, 2026**. The Entra row was reviewed **December 25, 2026**. The Okta gateway entry and AgentCore harness entry were reviewed **November 20, 2026**. Other capability-map rows and NVIDIA entries were reviewed
 **September 29, 2026**. Other catalog entries and figures retain their **August 2026
 baseline** and were not all reverified.
 Sources are project documentation and repositories, not independent certification.
@@ -91,7 +91,7 @@ B = built in; I = integration; A = announced; ? = not established by the reviewe
 | [OpenShell](#map-openshell) | Available / Open source | B | B | I | B | ? | ? | 2026-09-29 |
 | [Sentry](#map-sentry) | Reference design / Hardware reference | A | A | A | ? | ? | ? | 2026-09-29 |
 | [AgentCore Policy](#map-agentcore) | Available / Managed | B | ? | B | B | ? | ? | 2026-09-29 |
-| [Entra Agent ID](#map-entra) | Available / Managed | B | ? | I | ? | ? | ? | 2026-11-20 |
+| [Entra Agent ID](#map-entra) | Available / Managed | B | ? | I | ? | ? | ? | 2026-12-25 |
 | [agentgateway](#map-agentgateway) | Available / Open source | I | ? | B | ? | ? | ? | 2026-09-29 |
 | [Auth0 AI SDKs](#map-auth0) | Early / Open source + managed | B | ? | I | B | ? | ? | 2026-09-29 |
 | [AP2](#map-ap2) | Draft / Open source | I | ? | B | B | B | B | 2026-09-29 |
@@ -132,9 +132,9 @@ AWS. Managed policy service. Dogwood's open-source reference interpreter has a s
 
 ### Entra Agent ID <a id="map-entra"></a>
 
-Microsoft / Agent 365. Reviewed November 20, 2026. Existing identity coverage with local-agent identity and adaptive access additions in preview. Check feature availability and resource-side enforcement timing.
+Microsoft / Agent 365. Reviewed December 25, 2026. Existing identity coverage with local-agent identity and adaptive access additions in preview. Check feature availability and resource-side enforcement timing.
 
-- **Identity & delegation — Built in:** Agent identities and user context support access governance. November 17 additions for discovered local agents are in preview. [Source](https://techcommunity.microsoft.com/blog/microsoft-entra-blog/ai-is-changing-access-see-how-microsoft-entra-helps-you-stay-ahead-/4556456).
+- **Identity & delegation — Built in:** Blueprint owners can manage credentials, authentication settings, requested and exposed permissions, and other owners for blueprints they own. Ownership is a privileged configuration boundary. [Source](https://learn.microsoft.com/en-us/entra/fundamentals/users-default-permissions#agent-identity-blueprint-owner-permissions). [Local-agent preview announcement](https://techcommunity.microsoft.com/blog/microsoft-entra-blog/ai-is-changing-access-see-how-microsoft-entra-helps-you-stay-ahead-/4556456).
 - **Runtime containment — Not established:** This source does not establish this capability. This is not evidence that the product cannot provide it. [Source](https://learn.microsoft.com/en-us/microsoft-agent-365/guidance/entra-agent-365).
 - **Action authorization — Integration:** Conditional Access evaluates token issuance or refresh. Some resources support Continuous Access Evaluation for specific events. Assistive-agent action controls are in preview. [Source](https://learn.microsoft.com/en-us/entra/identity/conditional-access/agent-id).
 - **State & approvals — Not established:** Lifecycle and Conditional Access controls do not establish per-job transaction history or payload-bound approval in this overview. [Source](https://learn.microsoft.com/en-us/microsoft-agent-365/guidance/entra-agent-365).
