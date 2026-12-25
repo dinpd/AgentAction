@@ -1,6 +1,18 @@
 // Add each published issue here so the index and sitemap stay in sync.
 export const posts = [
   {
+    issue: "12",
+    slug: "agentic-iam-digest-2026-12-24",
+    title: "Agentic IAM digest: getting the job done has limits",
+    date: "2026-12-25",
+    window: "December 18–24, 2026",
+    headline: "Getting the job done has limits.",
+    homepageSummary: "Execution paths need the same controls. New disclosures and research examine who can set, narrow, and withdraw an agent’s authority.",
+    description: "Anthropic reports internal control bypasses, Microsoft clarifies blueprint ownership, and research examines task-scoped enforcement and cross-provider refusal.",
+    image: "/blog/agentic-iam-2026-12-24.jpg",
+    imageAlt: "A blue path passes through an amber-framed opening in a continuous glass partition while a faint side route stops at the glass.",
+  },
+  {
     issue: "11",
     slug: "agentic-iam-digest-2026-12-17",
     title: "Agentic IAM digest: what survives a revoked credential?",

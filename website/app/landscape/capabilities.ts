@@ -31,7 +31,7 @@ export type Entry = {
 };
 
 const sources = {
-  entraIgnite: "https://techcommunity.microsoft.com/blog/microsoft-entra-blog/ai-is-changing-access-see-how-microsoft-entra-helps-you-stay-ahead-/4556456",
+  blueprintOwners: "https://learn.microsoft.com/en-us/entra/fundamentals/users-default-permissions#agent-identity-blueprint-owner-permissions",
   conditionalAccess: "https://learn.microsoft.com/en-us/entra/identity/conditional-access/agent-id",
   shell: "https://docs.nvidia.com/openshell/latest/about/architecture",
   extensions: "https://docs.nvidia.com/openshell/latest/extensibility/overview",
@@ -90,10 +90,10 @@ export const entries: Entry[] = [
     },
   },
   {
-    id: "entra", name: "Entra Agent ID", org: "Microsoft / Agent 365", maturity: "Available", offering: "Managed", reviewed: "2026-11-20",
+    id: "entra", name: "Entra Agent ID", org: "Microsoft / Agent 365", maturity: "Available", offering: "Managed", reviewed: "2026-12-25",
     qualification: "Existing identity coverage with local-agent identity and adaptive access additions in preview. Check feature availability and resource-side enforcement timing.",
     cells: {
-      identity: cell("built", "Agent identities and user context support access governance. November 17 additions for discovered local agents are in preview.", sources.entraIgnite),
+      identity: cell("built", "Blueprint owners can manage credentials, authentication settings, requested and exposed permissions, and other owners for blueprints they own. Ownership is a privileged configuration boundary.", sources.blueprintOwners),
       containment: unknown(sources.entra),
       action: cell("integration", "Conditional Access evaluates token issuance or refresh. Some resources support Continuous Access Evaluation for specific events. Assistive-agent action controls are in preview.", sources.conditionalAccess),
       state: unknown(sources.entra, "Lifecycle and Conditional Access controls do not establish per-job transaction history or payload-bound approval in this overview."),
