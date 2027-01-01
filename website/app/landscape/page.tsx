@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     url: "https://agentaction.dev/landscape",
     title: "The AI Agent Governance Landscape",
     description:
-      "Compare agent governance capabilities and maturity. Entra ownership and access boundaries reviewed December 25, 2026. Other entries retain their scoped review dates.",
+      "Compare agent governance capabilities and maturity. OAuth identity chaining reviewed January 1, 2027. Other entries retain their scoped review dates.",
     images: [
       {
         url: "/og.png",
@@ -33,7 +33,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "The AI Agent Governance Landscape",
     description:
-      "Compare agent governance capabilities and maturity. Entra ownership and access boundaries reviewed December 25, 2026. Other entries retain their scoped review dates.",
+      "Compare agent governance capabilities and maturity. OAuth identity chaining reviewed January 1, 2027. Other entries retain their scoped review dates.",
     images: ["/og.png"],
   },
 };
@@ -50,7 +50,7 @@ const landscapeStructuredData = {
   description: landscapeDescription,
   image: "https://agentaction.dev/og.png",
   datePublished: "2026-08-26",
-  dateModified: "2026-12-25",
+  dateModified: "2027-01-01",
   author: { "@id": "https://agentaction.dev/#organization" },
   publisher: { "@id": "https://agentaction.dev/#organization" },
   isPartOf: { "@id": "https://agentaction.dev/#website" },
@@ -521,7 +521,7 @@ const standards: [string, string, string, string, string?][] = [
   ["AuthZEN Authorization API 1.0", "OpenID Foundation", "Final", "The enforcement-point to decision-point envelope. The only settled standard on the action side"],
   ["MCP authorization", "AAIF", "Live spec", "OAuth 2.1 profile at the transport layer. OPTIONAL, HTTP-only"],
   ["A2A 1.0", "Linux Foundation", "Live spec", "Agent interop. No identity primitive, no delegation semantics"],
-  ["OAuth Identity Chaining (ID-JAG)", "IETF", "RFC Editor queue", "Cross-domain exchange of identity and authorization context.", "https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-chaining/"],
+  ["OAuth Identity Chaining (ID-JAG)", "IETF", "RFC 10092 · Proposed Standard", "Reviewed January 1, 2027. Published December 16, 2026. Combines OAuth token exchange and JWT authorization grants across trust domains. The receiving authorization server validates the grant and applies its own policy; exact-action approval and outcome evidence require additional application contracts.", "https://www.rfc-editor.org/rfc/rfc10092.html"],
   ["Transaction Tokens", "IETF", "WG draft 11", "Carries identity and authorization context for a transaction within one trust domain.", "https://datatracker.ietf.org/doc/draft-ietf-oauth-transaction-tokens/11/"],
   ["COSE Receipts", "IETF", "WG draft", "Merkle inclusion proofs. Proves this was logged, not this was authorized"],
   ["WIMSE workload identity", "IETF", "WG drafts, no RFC yet", "Architecture stabilizing, nothing normative shipped"],
@@ -612,7 +612,7 @@ export default function LandscapePage() {
       <SiteHeader />
 
       <section id="landscape-content" className="landscape-hero" aria-labelledby="landscape-title">
-        <p className="eyebrow">Maintainer survey · Updated December 25, 2026</p>
+        <p className="eyebrow">Maintainer survey · Updated January 1, 2027</p>
         <h1 id="landscape-title">The AI agent governance landscape.</h1>
         <p className="landscape-lede">
           Agent identity, runtime isolation and action authorization solve different
@@ -625,6 +625,7 @@ export default function LandscapePage() {
           below. Immuta, Saviynt, and Anthropic entries were reviewed December 11, 2026.
           CrowdStrike, Salesforce, and Akamai entries were reviewed December 4, 2026.
           The AAuth entry was reviewed December 18, 2026.
+          The OAuth Identity Chaining (ID-JAG) entry was reviewed January 1, 2027.
           The Entra row was reviewed December 25, 2026. The Okta gateway entry and AgentCore harness entry were reviewed November 20, 2026.
           Other selected catalog and standards entries were reviewed November 13, 2026.
           Other capability-map rows and NVIDIA entries were reviewed September 29, 2026.

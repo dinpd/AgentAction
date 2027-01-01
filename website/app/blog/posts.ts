@@ -1,6 +1,18 @@
 // Add each published issue here so the index and sitemap stay in sync.
 export const posts = [
   {
+    issue: "13",
+    slug: "agentic-iam-digest-2026-12-31",
+    title: "Agentic IAM digest: permission needs its own evidence",
+    date: "2027-01-01",
+    window: "December 25–31, 2026",
+    headline: "Permission needs its own evidence.",
+    homepageSummary: "Runtime authorization, bounded financial-agent pilots, and research that measures the path to a result alongside the result itself.",
+    description: "Entrust acquires PlainID, Korea plans a financial-agent sandbox, and ExecSafe separates task completion, authorized behavior and realized harm.",
+    image: "/blog/agentic-iam-2026-12-31.jpg",
+    imageAlt: "A blue route crosses staggered glass checkpoints toward a glowing destination, with an amber-lit glass tile recording part of the route.",
+  },
+  {
     issue: "12",
     slug: "agentic-iam-digest-2026-12-24",
     title: "Agentic IAM digest: getting the job done has limits",
