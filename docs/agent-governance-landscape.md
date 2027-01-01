@@ -5,7 +5,7 @@ largest institutional backing to smallest independent project, with an explicit
 separation between what ships today and what is still a proposal.
 
 Maintained by [AgentAction](https://agentaction.dev). We are listed here too, in the
-independent tier where we belong. Immuta, Saviynt and Anthropic entries were reviewed **December 11, 2026**. CrowdStrike, Salesforce and Akamai entries were reviewed **December 4, 2026**. The AAuth entry was reviewed **December 18, 2026**. Selected catalog and standards entries were
+independent tier where we belong. Immuta, Saviynt and Anthropic entries were reviewed **December 11, 2026**. CrowdStrike, Salesforce and Akamai entries were reviewed **December 4, 2026**. The AAuth entry was reviewed **December 18, 2026**. The OAuth Identity Chaining (ID-JAG) entry was reviewed **January 1, 2027**. Selected catalog and standards entries were
 reviewed **November 13, 2026**. The Entra row was reviewed **December 25, 2026**. The Okta gateway entry and AgentCore harness entry were reviewed **November 20, 2026**. Other capability-map rows and NVIDIA entries were reviewed
 **September 29, 2026**. Other catalog entries and figures retain their **August 2026
 baseline** and were not all reverified.
@@ -364,7 +364,7 @@ most-cited ones in this space are written by parties selling an implementation.
 | **AuthZEN Authorization API 1.0** | OpenID Foundation | **Final** (Jan 2026) | The PEP-to-PDP request/response envelope. The only settled standard on the action side |
 | **MCP authorization** | AAIF | **Live spec** | OAuth 2.1 profile at the transport layer. OPTIONAL, HTTP-only |
 | **A2A 1.0** | Linux Foundation | **Live spec** | Agent interop. No identity primitive, no delegation semantics |
-| [OAuth Identity Chaining (ID-JAG)](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-chaining/) | IETF | **RFC Editor queue** | Cross-domain exchange of identity and authorization context. |
+| [OAuth Identity Chaining (ID-JAG)](https://www.rfc-editor.org/rfc/rfc10092.html) | IETF | **RFC 10092 · Proposed Standard** | Reviewed January 1, 2027. Published December 16, 2026. Combines OAuth token exchange and JWT authorization grants across trust domains. The receiving authorization server validates the grant and applies its own policy; exact-action approval and outcome evidence require additional application contracts. [Publication announcement](https://mailarchive.ietf.org/arch/msg/ietf-announce/7-M5QTMnokoViZDPe44msNOKLZU/). |
 | [Transaction Tokens](https://datatracker.ietf.org/doc/draft-ietf-oauth-transaction-tokens/11/) | IETF | **WG draft 11** | Carries identity and authorization context for a transaction within one trust domain. |
 | **COSE Receipts** | IETF | **WG draft** | Merkle inclusion proofs. Proves "this was logged," not "this was authorized" |
 | **WIMSE** workload identity | IETF | **WG drafts, no RFC yet** | Architecture stabilizing; nothing normative shipped |
